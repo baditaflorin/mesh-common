@@ -26,8 +26,43 @@
   minutes in the future, so a claimant can no longer hold the role
   indefinitely. With `autoRegister: false`, the app must register the peer
   itself before claiming.
+- Fleet-identity handoff links (`#fp=`) can no longer take over an identity
+  silently. A link that would replace this browser's credentials or a
+  different fleet persona is held as `pendingHandoff` until the user accepts
+  it in `FleetIdentityPanel` (`acceptHandoff` / `dismissHandoff`); before, any
+  link anyone sent overwrote the stored write token. `MeshShell` now reads
+  the link on mount and opens Settings when a decision is waiting.
+- The `fp` parameter, which carries a write token, is now always removed from
+  the address bar, from any position and when invalid. Before, it stayed in
+  the URL unless it was the first parameter and parsed cleanly, so it ended
+  up in history, shared links and copied diagnostics. `MeshErrorBoundary`
+  diagnostics now redact the whole URL fragment, and `createMeshConfig` keeps
+  `fp` (instead of wiping it) when it cleans a room deep link.
+- **BREAKING (`useOfflineQueue` default):** without a `storageKey` the queue
+  is now in-memory only. The old default key `mesh-offline-queue` was shared
+  by every app on the GitHub Pages origin, so one app replayed another app's
+  queued items through its own `flush`; that key is no longer read. Pass a
+  key naming your app and room. Persisted items are now shape-checked and can
+  be filtered with the new `validate` option.
 
 ### Fixed
+
+- `useThreadedMessages` no longer hangs the tab on hostile records. A record
+  whose `id` differed from its map key could splice itself into its own
+  subtree and loop the tree walk forever; such records, and records with a
+  non-string `by`, a non-finite `at` or a non-string `parent`, are now
+  ignored. The walk is iterative and visits each id once, so a reply chain
+  thousands deep no longer overflows the stack.
+- `useTypedArray().delete(i)` now deletes the `i`-th item of `items` (the
+  validated view). It used the raw Y.Array index, so one invalid entry from a
+  peer made it delete the wrong item. Deletes run in one transaction and still
+  hit the rendered item if a remote insert shifted positions.
+- `useOfflineQueue` no longer stops draining when an item is enqueued during
+  a retry back-off (the back-off timer was cleared but its wait never
+  finished), and a key change mid-flush settles the delivered item under the
+  old key without writing the old room's items into the new key.
+- `buildHandoffUrl` with a target that already has a fragment now appends
+  `&fp=…`; it used to produce `#r=room/&fp=…`.
 
 - `clockSync` no longer drifts: a peer is re-sampled only when its published
   timestamp changes. Before, every awareness change re-read the old timestamp

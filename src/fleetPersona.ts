@@ -402,6 +402,9 @@ export const HANDOFF_HASH_KEY = "fp";
  * browser's fleet identity there. Includes `anonId` + `writeToken` + the
  * current persona snapshot. The fragment never hits any server because
  * browsers don't send hashes in HTTP requests.
+ *
+ * If `targetOrigin` already has a fragment (`https://x/app/#r=room`), the
+ * handoff is appended to it as another `&fp=` parameter.
  */
 export function buildHandoffUrl(targetOrigin: string, anonId: string, writeToken: string, persona: FleetPersona): string {
   const payload = {
@@ -411,38 +414,123 @@ export function buildHandoffUrl(targetOrigin: string, anonId: string, writeToken
     p: sanitizePersona(persona),
   };
   // Persona fields + hex ids are strict ASCII, so plain btoa is safe.
-  const b64 = btoa(JSON.stringify(payload));
-  const sep = targetOrigin.includes("#") ? "&" : "#";
-  return `${targetOrigin.replace(/\/+$/, "")}/${sep}${HANDOFF_HASH_KEY}=${encodeURIComponent(b64)}`;
+  const param = `${HANDOFF_HASH_KEY}=${encodeURIComponent(btoa(JSON.stringify(payload)))}`;
+  const hashAt = targetOrigin.indexOf("#");
+  if (hashAt >= 0) {
+    const base = targetOrigin.slice(0, hashAt);
+    const kept = removeHashParam(targetOrigin.slice(hashAt), HANDOFF_HASH_KEY);
+    return `${base}${kept ? `${kept}&` : "#"}${param}`;
+  }
+  return `${targetOrigin.replace(/\/+$/, "")}/#${param}`;
 }
 
-/** One-shot read of `#fp=…` from `window.location.hash`. Wipes the hash on success. */
-export function consumeHandoffFromHash(): { anonId: string; writeToken: string; persona: FleetPersona } | null {
+export type HandoffPayload = { anonId: string; writeToken: string; persona: FleetPersona };
+
+/** Split `#a=1&b=2` into its `&`-separated parts, without the leading `#`. */
+function hashParts(hash: string): string[] {
+  const body = hash.startsWith("#") ? hash.slice(1) : hash;
+  return body === "" ? [] : body.split("&");
+}
+
+function partKey(part: string): string {
+  const eq = part.indexOf("=");
+  return eq < 0 ? part : part.slice(0, eq);
+}
+
+/**
+ * Remove every `key=…` parameter from a `#a=1&b=2` fragment and return what
+ * is left, as `#…` or "" when nothing remains. Other parameters keep their
+ * order and their exact encoding.
+ */
+export function removeHashParam(hash: string, key: string): string {
+  const kept = hashParts(hash).filter((part) => part !== "" && partKey(part) !== key);
+  return kept.length ? `#${kept.join("&")}` : "";
+}
+
+/** Replace the URL fragment without a navigation or a history entry. */
+function replaceHash(newHash: string): void {
+  try {
+    const { pathname, search } = window.location;
+    window.history.replaceState(window.history.state, "", `${pathname}${search}${newHash}`);
+  } catch {
+    // A sandboxed frame can refuse replaceState; fall back to assigning the
+    // hash. That adds a history entry but still clears the token.
+    try {
+      window.location.hash = newHash;
+    } catch {
+      /* nothing else to try */
+    }
+  }
+}
+
+/**
+ * One-shot read of `fp=…` from `window.location.hash`.
+ *
+ * Whenever the fragment carries an `fp` parameter it is removed from the
+ * address bar first (from any position, valid or not, other parameters left
+ * as they were), so a write token never lingers in history, bookmarks,
+ * shared links or copied diagnostics. Returns the payload only if exactly one
+ * well-formed `fp` was present.
+ *
+ * This only parses. Whether to apply the payload is the caller's decision:
+ * see `handoffWouldReplace` and `applyHandoff`.
+ */
+export function consumeHandoffFromHash(): HandoffPayload | null {
   if (typeof window === "undefined") return null;
   const hash = window.location.hash || "";
-  const m = hash.match(new RegExp(`[#&]${HANDOFF_HASH_KEY}=([^&]+)`));
-  if (!m) return null;
+  const values = hashParts(hash)
+    .filter((part) => partKey(part) === HANDOFF_HASH_KEY)
+    .map((part) => part.slice(HANDOFF_HASH_KEY.length + 1));
+  if (values.length === 0) return null;
+  replaceHash(removeHashParam(hash, HANDOFF_HASH_KEY));
+  // Two `fp` values means someone appended one to a link; trust neither.
+  if (values.length !== 1) return null;
+  return parseHandoff(values[0] ?? "");
+}
+
+function parseHandoff(encoded: string): HandoffPayload | null {
   try {
-    const raw = decodeURIComponent(m[1]!);
-    const json = JSON.parse(atob(raw));
+    const json = JSON.parse(atob(decodeURIComponent(encoded)));
     if (json?.v !== 1) return null;
     const anonId = typeof json.anonId === "string" && /^[a-f0-9]{32}$/.test(json.anonId) ? json.anonId : null;
     const writeToken = typeof json.writeToken === "string" && /^[a-f0-9]{32}$/.test(json.writeToken) ? json.writeToken : null;
     if (!anonId || !writeToken) return null;
-    const persona = sanitizePersona(json.p ?? {});
-    // Wipe just this key from the hash; leave other deep-link fragments intact.
-    try {
-      const cleaned = hash.replace(new RegExp(`(^[#&])${HANDOFF_HASH_KEY}=[^&]+&?`), "$1").replace(/#$/, "").replace(/^[#&]/, "#");
-      const newHash = cleaned === "#" ? "" : cleaned;
-      const newUrl = `${window.location.pathname}${window.location.search}${newHash}`;
-      window.history.replaceState(null, "", newUrl);
-    } catch {
-      /* ignore */
-    }
+    const persona = sanitizePersona(typeof json.p === "object" && json.p !== null ? json.p : {});
     return { anonId, writeToken, persona };
   } catch {
     return null;
   }
+}
+
+function samePersona(a: FleetPersona, b: FleetPersona): boolean {
+  return (
+    a.nickname === b.nickname &&
+    a.name === b.name &&
+    a.avatarSeed === b.avatarSeed &&
+    a.avatarVariant === b.avatarVariant &&
+    a.paletteIndex === b.paletteIndex
+  );
+}
+
+/**
+ * True when applying `h` would overwrite something this browser already has:
+ * different remote credentials (whose write token would be lost), or a
+ * different non-empty fleet-wide persona. A link can be sent by anyone, so in
+ * that case the user must confirm before it takes effect.
+ */
+export function handoffWouldReplace(h: HandoffPayload): boolean {
+  const anonId = readAnonId();
+  const writeToken = readWriteToken();
+  if ((anonId || writeToken) && (anonId !== h.anonId || writeToken !== h.writeToken)) return true;
+  if (isPersonaEmpty(h.persona)) return false;
+  const l1 = readFleetLocalPersona();
+  return !!l1 && !isPersonaEmpty(l1) && !samePersona(l1, h.persona);
+}
+
+/** Store the handoff's credentials and (if non-empty) its persona at L1. */
+export function applyHandoff(h: HandoffPayload): void {
+  setRemoteCredentials(h.anonId, h.writeToken);
+  if (!isPersonaEmpty(h.persona)) writeFleetLocalPersona(h.persona);
 }
 
 // ---------------------------------------------------------------------------

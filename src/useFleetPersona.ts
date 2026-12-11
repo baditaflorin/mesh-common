@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type FleetPersona,
   type FleetSyncMode,
+  type HandoffPayload,
   type PersonaSource,
   type ResolvedPersona,
   DEFAULT_PERSONA,
+  applyHandoff,
   avatarSeedFor,
   buildHandoffUrl,
   clearFleetLocalPersona,
@@ -16,6 +18,7 @@ import {
   ensureAnonId,
   ensureWriteToken,
   fetchRemotePersona,
+  handoffWouldReplace,
   isPersonaEmpty,
   publishRemotePersona,
   readAnonId,
@@ -25,7 +28,6 @@ import {
   readWriteToken,
   resolvePersonaSync,
   sanitizePersona,
-  setRemoteCredentials,
   writeFleetLocalPersona,
   writeLocalPersona,
   writeMode,
@@ -42,7 +44,11 @@ export type UseFleetPersonaOptions = {
   fetchTimeoutMs?: number;
   /** Inject a fetch impl for tests. */
   fetchImpl?: typeof fetch;
-  /** Auto-consume `#fp=` on mount. Default true. */
+  /**
+   * Auto-consume `#fp=` on mount. Default true. The parameter is always
+   * removed from the URL. It is applied at once only when it would not
+   * replace anything; otherwise it waits in `pendingHandoff` for the user.
+   */
   autoImportHandoff?: boolean;
 };
 
@@ -76,10 +82,32 @@ export type FleetPersonaApi = {
   setMode: (m: FleetSyncMode) => void;
   /** Cross-origin handoff helpers. */
   buildHandoffUrl: (targetOrigin: string) => string;
-  /** Manual re-import (returns true if a handoff fragment was consumed). */
+  /**
+   * Manual re-import: returns true if a valid handoff fragment was consumed.
+   * Like the auto-import, it applies only when nothing would be replaced and
+   * otherwise sets `pendingHandoff`.
+   */
   importHandoff: () => boolean;
+  /**
+   * A handoff link that would replace this browser's fleet identity, held
+   * until the user decides. Anyone can send a link, so never apply it without
+   * asking. `FleetIdentityPanel` shows the prompt. The write token is not
+   * exposed here.
+   */
+  pendingHandoff: PendingHandoff | null;
+  /** Apply the pending handoff, replacing this browser's credentials. */
+  acceptHandoff: () => void;
+  /** Drop the pending handoff and keep the current identity. */
+  dismissHandoff: () => void;
   /** True iff the app currently has L2 credentials (anonId + writeToken). */
   hasRemoteCredentials: boolean;
+};
+
+export type PendingHandoff = {
+  /** The persona the link carries. */
+  persona: FleetPersona;
+  /** First 8 hex digits of the link's anonId, to tell identities apart. */
+  anonIdPrefix: string;
 };
 
 /**
@@ -102,17 +130,18 @@ export function useFleetPersona(opts: UseFleetPersonaOptions): FleetPersonaApi {
   // Capture a handoff *before* we resolve the initial value (so the imported
   // anonId / persona are visible immediately).
   const didImportRef = useRef(false);
+  const importedOnMount = useRef(false);
   if (autoImportHandoff && !didImportRef.current && typeof window !== "undefined") {
     didImportRef.current = true;
-    const imported = consumeHandoffFromHash();
-    if (imported) {
-      setRemoteCredentials(imported.anonId, imported.writeToken);
-      if (!isPersonaEmpty(imported.persona)) {
-        // Carry the persona at L1 so all same-origin apps benefit too.
-        writeFleetLocalPersona(imported.persona);
-      }
-    }
+    importedOnMount.current = takeHandoff();
   }
+  // Tell the other instances in this tab after mount (not during render).
+  useEffect(() => {
+    if (importedOnMount.current) {
+      importedOnMount.current = false;
+      announce();
+    }
+  }, []);
 
   const mode = readMode(appName, defaultMode);
 
@@ -261,13 +290,33 @@ export function useFleetPersona(opts: UseFleetPersonaOptions): FleetPersonaApi {
   );
 
   const importHandoff = useCallback(() => {
-    const imported = consumeHandoffFromHash();
-    if (!imported) return false;
-    setRemoteCredentials(imported.anonId, imported.writeToken);
-    if (!isPersonaEmpty(imported.persona)) writeFleetLocalPersona(imported.persona);
-    announce();
-    return true;
+    const consumed = takeHandoff();
+    if (consumed) announce();
+    return consumed;
   }, []);
+
+  const acceptHandoff = useCallback(() => {
+    const h = pendingHandoffStore;
+    if (!h) return;
+    pendingHandoffStore = null;
+    applyHandoff(h);
+    announce();
+  }, []);
+
+  const dismissHandoff = useCallback(() => {
+    if (!pendingHandoffStore) return;
+    pendingHandoffStore = null;
+    announce();
+  }, []);
+
+  const pendingRaw = pendingHandoffStore;
+  const pendingHandoff = useMemo<PendingHandoff | null>(
+    () =>
+      pendingRaw
+        ? { persona: pendingRaw.persona, anonIdPrefix: pendingRaw.anonId.slice(0, 8) }
+        : null,
+    [pendingRaw],
+  );
 
   const hasRemoteCredentials = !!(readAnonId() && readWriteToken());
 
@@ -288,8 +337,41 @@ export function useFleetPersona(opts: UseFleetPersonaOptions): FleetPersonaApi {
     setMode: setModeMemo,
     buildHandoffUrl: buildHandoffUrlMemo,
     importHandoff,
+    pendingHandoff,
+    acceptHandoff,
+    dismissHandoff,
     hasRemoteCredentials,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Handoff gate. Only the first hook instance to mount sees the `#fp=`
+// fragment, so a handoff waiting for the user lives at module level where
+// every instance in the tab (the app's own and FleetIdentityPanel's) can
+// show and settle it.
+// ---------------------------------------------------------------------------
+
+let pendingHandoffStore: HandoffPayload | null = null;
+
+/**
+ * Consume `#fp=` from the URL. Apply it when it replaces nothing; otherwise
+ * hold it for the user. Returns true if a valid handoff was found.
+ */
+function takeHandoff(): boolean {
+  const h = consumeHandoffFromHash();
+  if (!h) return false;
+  if (handoffWouldReplace(h)) {
+    pendingHandoffStore = h;
+  } else {
+    applyHandoff(h);
+    pendingHandoffStore = null;
+  }
+  return true;
+}
+
+/** Test hook: reset the module-level pending handoff between tests. */
+export function __resetPendingHandoffForTests(): void {
+  pendingHandoffStore = null;
 }
 
 // ---------------------------------------------------------------------------
