@@ -477,10 +477,15 @@ export {
   resolvePersonaSync,
   buildHandoffUrl,
   consumeHandoffFromHash,
+  handoffWouldReplace,
+  applyHandoff,
+  removeHashParam,
+  type HandoffPayload,
 } from "./fleetPersona";
 export {
   useFleetPersona,
   type FleetPersonaApi,
+  type PendingHandoff,
   type UseFleetPersonaOptions,
 } from "./useFleetPersona";
 export { FleetAvatar, type FleetAvatarProps } from "./FleetAvatar";

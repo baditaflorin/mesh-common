@@ -50,6 +50,29 @@ export function FleetIdentityPanel({
   return (
     <section className="mesh-fleet-identity">
       <h3>Your identity across apps</h3>
+      {fp.pendingHandoff ? (
+        <div className="mesh-fleet-identity-handoff-prompt" role="alertdialog" aria-labelledby="mesh-fleet-handoff-title">
+          <p id="mesh-fleet-handoff-title">
+            <strong>A link wants to switch this browser to another fleet identity</strong>
+            {fp.pendingHandoff.persona.nickname || fp.pendingHandoff.persona.name
+              ? ` (“${fp.pendingHandoff.persona.nickname || fp.pendingHandoff.persona.name}”, id ${fp.pendingHandoff.anonIdPrefix}…)`
+              : ` (id ${fp.pendingHandoff.anonIdPrefix}…)`}
+            .
+          </p>
+          <p className="mesh-settings-help">
+            Switch only if you opened your own handoff link. Switching replaces this browser's
+            identity and its write token; anyone who sent you the link could read what you publish.
+          </p>
+          <div className="mesh-settings-actions">
+            <button type="button" onClick={fp.dismissHandoff}>
+              Keep my identity
+            </button>
+            <button type="button" onClick={fp.acceptHandoff}>
+              Switch identity
+            </button>
+          </div>
+        </div>
+      ) : null}
       <p className="mesh-settings-help">
         Type once, every Codex app on this browser uses the same nickname and avatar.
         Strict ASCII, max 32 chars, never sent anywhere unless you turn on cross-domain sync.

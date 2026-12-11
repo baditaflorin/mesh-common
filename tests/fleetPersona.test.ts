@@ -27,6 +27,8 @@ import {
   writeFleetLocalPersona,
   writeLocalPersona,
   writeMode,
+  handoffWouldReplace,
+  removeHashParam,
 } from "../src/fleetPersona";
 
 const APP = "test-app";
@@ -220,6 +222,102 @@ describe("handoff URL", () => {
     const payload = btoa(JSON.stringify({ v: 1, anonId: "x", writeToken: "y", p: {} }));
     window.history.replaceState(null, "", `/#fp=${encodeURIComponent(payload)}`);
     expect(consumeHandoffFromHash()).toBe(null);
+  });
+});
+
+describe("handoff fragment is always removed", () => {
+  const anonId = "3".repeat(32);
+  const writeToken = "4".repeat(32);
+  const good = encodeURIComponent(btoa(JSON.stringify({ v: 1, anonId, writeToken, p: { nickname: "x" } })));
+  const v2 = encodeURIComponent(btoa(JSON.stringify({ v: 2, anonId, writeToken })));
+
+  it.each([
+    ["fp only", `#fp=${good}`, "", true],
+    ["fp after other params", `#r=room&fp=${good}`, "#r=room", true],
+    ["fp before other params", `#fp=${good}&r=x`, "#r=x", true],
+    ["fp in the middle", `#r=room&fp=${good}&p=peer`, "#r=room&p=peer", true],
+    ["invalid fp", `#r=room&fp=not-base64&p=peer`, "#r=room&p=peer", false],
+    ["unknown version", `#fp=${v2}&r=room`, "#r=room", false],
+    ["two fp values", `#fp=${good}&fp=${good}&r=room`, "#r=room", false],
+  ])("%s", (_name, hash, expectedHash, valid) => {
+    window.history.replaceState(null, "", `/landed?q=1${hash}`);
+    const out = consumeHandoffFromHash();
+    expect(out !== null).toBe(valid);
+    if (valid) expect(out?.writeToken).toBe(writeToken);
+    expect(window.location.hash).toBe(expectedHash);
+    expect(window.location.href).not.toContain("fp=");
+    expect(window.location.pathname).toBe("/landed");
+    expect(window.location.search).toBe("?q=1");
+  });
+
+  it("leaves a fragment without fp untouched, encoding included", () => {
+    window.history.replaceState(null, "", "/#r=a%20b&x=%7B%7D");
+    expect(consumeHandoffFromHash()).toBe(null);
+    expect(window.location.hash).toBe("#r=a%20b&x=%7B%7D");
+  });
+
+  it("removeHashParam matches whole keys only", () => {
+    expect(removeHashParam("#a=1&fp=x&b=2", "fp")).toBe("#a=1&b=2");
+    expect(removeHashParam("#fp=x", "fp")).toBe("");
+    expect(removeHashParam("#fpx=1&xfp=2", "fp")).toBe("#fpx=1&xfp=2");
+    expect(removeHashParam("#fp&a=1", "fp")).toBe("#a=1");
+    expect(removeHashParam("", "fp")).toBe("");
+  });
+
+  it("buildHandoffUrl appends to an existing fragment and round-trips", () => {
+    const persona = sanitizePersona({ nickname: "florin" });
+    const url = buildHandoffUrl("https://other.example/app/#r=room", anonId, writeToken, persona);
+    expect(url.startsWith("https://other.example/app/#r=room&fp=")).toBe(true);
+    window.history.replaceState(null, "", new URL(url).pathname + new URL(url).hash);
+    expect(consumeHandoffFromHash()?.anonId).toBe(anonId);
+    expect(window.location.hash).toBe("#r=room");
+  });
+
+  it("buildHandoffUrl replaces a stale fp in the target", () => {
+    const url = buildHandoffUrl("https://o.example/#fp=old&r=1", anonId, writeToken, DEFAULT_PERSONA);
+    expect(url.match(/fp=/g)).toHaveLength(1);
+    expect(url).not.toContain("fp=old");
+    expect(url.startsWith("https://o.example/#r=1&fp=")).toBe(true);
+  });
+});
+
+describe("handoffWouldReplace", () => {
+  const anonId = "5".repeat(32);
+  const writeToken = "6".repeat(32);
+  const carried = { anonId, writeToken, persona: sanitizePersona({ nickname: "carried" }) };
+
+  it("is false on a fresh browser", () => {
+    expect(handoffWouldReplace(carried)).toBe(false);
+  });
+
+  it("is false when the credentials are already these", () => {
+    setRemoteCredentials(anonId, writeToken);
+    expect(handoffWouldReplace(carried)).toBe(false);
+  });
+
+  it("is true when different credentials are stored", () => {
+    setRemoteCredentials("7".repeat(32), "8".repeat(32));
+    expect(handoffWouldReplace(carried)).toBe(true);
+  });
+
+  it("is true when only the stored anonId differs", () => {
+    setRemoteCredentials("7".repeat(32), writeToken);
+    expect(handoffWouldReplace(carried)).toBe(true);
+  });
+
+  it("is true when a different fleet persona is stored, even without credentials", () => {
+    writeFleetLocalPersona(sanitizePersona({ nickname: "mine" }));
+    expect(handoffWouldReplace(carried)).toBe(true);
+  });
+
+  it("is false when the stored fleet persona is the same", () => {
+    writeFleetLocalPersona(sanitizePersona({ nickname: "carried" }));
+    expect(handoffWouldReplace(carried)).toBe(false);
+  });
+
+  it("is false for an empty carried persona over a stored one, without credentials", () => {
+    writeFleetLocalPersona(sanitizePersona({ nickname: "mine" }));
+    expect(handoffWouldReplace({ ...carried, persona: DEFAULT_PERSONA })).toBe(false);
   });
 });
 
