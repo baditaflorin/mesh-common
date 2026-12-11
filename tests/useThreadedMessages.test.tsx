@@ -102,7 +102,8 @@ describe("useThreadedMessages with hostile peer records", () => {
       // re-enters "r" forever.
       evil: { id: "r", parent: "r", body: "loop", by: "mallory", at: 2 },
     });
-    const { result } = renderHook(() => useThreadedMessages<string>(room("alice", doc)));
+    const r = room("alice", doc);
+    const { result } = renderHook(() => useThreadedMessages<string>(r));
     expect(result.current.flat.map((m) => m.body)).toEqual(["root"]);
     expect(result.current.threads.map((t) => [t.node.id, t.depth])).toEqual([["r", 0]]);
   });
@@ -115,7 +116,8 @@ describe("useThreadedMessages with hostile peer records", () => {
       a: { id: "a", parent: "b", body: "a", by: "mallory", at: 3 },
       b: { id: "b", parent: "a", body: "b", by: "mallory", at: 4 },
     });
-    const { result } = renderHook(() => useThreadedMessages<string>(room("alice", doc)));
+    const r = room("alice", doc);
+    const { result } = renderHook(() => useThreadedMessages<string>(r));
     // Unreachable from any root, so not in the rendered tree; still in flat.
     expect(result.current.threads.map((t) => t.node.id)).toEqual(["root"]);
     expect(result.current.flat).toHaveLength(4);
@@ -129,7 +131,8 @@ describe("useThreadedMessages with hostile peer records", () => {
       records[`m${i}`] = { id: `m${i}`, parent: `m${i - 1}`, body: String(i), by: "a", at: i };
     }
     seed(doc, records);
-    const { result } = renderHook(() => useThreadedMessages<string>(room("alice", doc)));
+    const r = room("alice", doc);
+    const { result } = renderHook(() => useThreadedMessages<string>(r));
     expect(result.current.threads).toHaveLength(depth + 1);
     expect(result.current.threads[depth]?.depth).toBe(depth);
     expect(result.current.threads[depth]?.node.id).toBe(`m${depth}`);
@@ -144,7 +147,8 @@ describe("useThreadedMessages with hostile peer records", () => {
       c2: { id: "c2", parent: "r", body: "c2", by: "a", at: 20 },
       g1: { id: "g1", parent: "c1", body: "g1", by: "a", at: 40 },
     });
-    const { result } = renderHook(() => useThreadedMessages<string>(room("alice", doc)));
+    const r = room("alice", doc);
+    const { result } = renderHook(() => useThreadedMessages<string>(r));
     expect(result.current.threads.map((t) => [t.node.id, t.depth])).toEqual([
       ["r", 0],
       ["c1", 1],
@@ -166,7 +170,8 @@ describe("useThreadedMessages with hostile peer records", () => {
       noBy: { id: "noBy", body: "x", at: 2 },
       numParent: { id: "numParent", parent: 7, body: "x", by: "m", at: 3 },
     });
-    const { result } = renderHook(() => useThreadedMessages<string>(room("alice", doc)));
+    const r = room("alice", doc);
+    const { result } = renderHook(() => useThreadedMessages<string>(r));
     expect(result.current.flat.map((m) => m.id)).toEqual(["ok"]);
     expect(result.current.byId("nan")).toBeUndefined();
   });
@@ -174,7 +179,8 @@ describe("useThreadedMessages with hostile peer records", () => {
   it("picks up a hostile write that arrives after mount", () => {
     const doc = new Y.Doc();
     seed(doc, { r: { id: "r", body: "root", by: "alice", at: 1 } });
-    const { result } = renderHook(() => useThreadedMessages<string>(room("alice", doc)));
+    const r = room("alice", doc);
+    const { result } = renderHook(() => useThreadedMessages<string>(r));
     act(() => seed(doc, { evil: { id: "r", parent: "r", body: "loop", by: "mallory", at: 2 } }));
     expect(result.current.threads.map((t) => t.node.id)).toEqual(["r"]);
   });
