@@ -108,10 +108,10 @@ const setOf = (reveal: unknown) => asString((reveal as { set?: unknown } | null)
  *    matches its locked commitment and every member declares the same set.
  *    Until then `seed` is null.
  *
- * A phone that isn't in `peerIds` only watches: it needs every member to
- * declare the set it sees in the doc.
+ * A phone that isn't in `peerIds`, or has `autoContribute: false`, only
+ * watches: it needs every member to declare the set it sees in the doc.
  *
- * What this does and doesn't protect. A phone in `peerIds` only shows results
+ * What this does and doesn't protect. A playing phone only shows results
  * built from commitments locked before it revealed its own salt, so nobody can
  * choose that result. Writes to the doc are not signed, though: a hostile peer
  * can stall a round or make phones disagree, try other results by rerolling or
@@ -120,8 +120,11 @@ const setOf = (reveal: unknown) => asString((reveal as { set?: unknown } | null)
  * watcher sees), or edit whatever `peerIds` is built from to leave a phone
  * out, which then only watches.
  *
- * The draw waits for every listed peer. Pass a live list; if you freeze one,
- * refresh it when you reroll, or a peer that has left keeps `seed` null.
+ * The draw waits for every listed peer, so `peerIds` must be the same on every
+ * phone. Phones that see a player the others don't stay at `seed: null` until
+ * the lists match (`useRoster` can differ when a phone's clock is far off).
+ * Pass a live list; if you freeze one, refresh it when you reroll, or a peer
+ * that has left keeps `seed` null.
  *
  * Every phone in a room must run a build with this same scheme.
  *
@@ -153,7 +156,9 @@ export function useFairRng(
   const membersText = JSON.stringify(members);
   // A listed phone only ever uses commitments it locked itself; others watch.
   const playing = participate && members.includes(peerId);
-  const round = doc ? roundFor(doc, JSON.stringify([key, epoch, members, peerId])) : null;
+  // Watching and playing are remembered apart, so a draw seen while watching
+  // is never carried over once this phone plays.
+  const round = doc ? roundFor(doc, JSON.stringify([key, epoch, members, peerId, playing])) : null;
 
   const commitsName = `${key}:${epoch}:commits`;
   const revealsName = `${key}:${epoch}:reveals`;
@@ -302,7 +307,10 @@ export function useFairRng(
     return arr[Math.floor(rng() * arr.length)] as T;
   };
 
-  const rerollRound = () => countTo(epoch + 1);
+  // Reads the count when called, so a callback held by a timer keeps working.
+  const rerollRound = () => {
+    if (doc) countTo(epochFor(doc, key, countRerolls(counter!)) + 1);
+  };
 
   return { seed, ready, contributors, shuffle, pick, rerollRound };
 }

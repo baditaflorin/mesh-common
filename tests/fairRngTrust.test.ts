@@ -204,6 +204,42 @@ describe("useFairRng against a hostile peer", () => {
     expect(result.current.seed).toBe(second);
   });
 
+  it("rerolls every time a held rerollRound is called", async () => {
+    const room = createMockRoom({ peerId: "alice" });
+    const { result } = draw(room, ["alice"]);
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const held = result.current.rerollRound;
+    for (const count of [1, 2, 3]) {
+      act(() => held());
+      expect(rerolls(room).size).toBe(count);
+      await waitFor(() => expect(result.current.ready).toBe(true));
+    }
+  });
+
+  it("drops a draw it only watched once the phone plays", async () => {
+    const room = createMockRoom({ peerId: "alice" });
+    const { result, rerender } = renderHook(
+      ({ play }) => useFairRng(room, "k", { peerIds: both, autoContribute: play }),
+      { initialProps: { play: false } },
+    );
+    // Mallory writes both halves of a draw of her choosing.
+    const forged = [
+      await commitmentOf(both, "alice", "a"),
+      await commitmentOf(both, "mallory", "m"),
+    ];
+    const set = await digestOf(forged);
+    act(() => {
+      for (const [i, id] of both.entries()) {
+        commits(room).set(slotFor(both, id), forged[i]!);
+        reveals(room).set(slotFor(both, id), { salt: id[0]!, set });
+      }
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    rerender({ play: true });
+    await settle();
+    expect(result.current.seed).toBeNull();
+  });
+
   it("keeps the same result across a remount", async () => {
     const room = createMockRoom({ peerId: "alice" });
     const first = draw(room, ["alice"]);
