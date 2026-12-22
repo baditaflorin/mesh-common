@@ -12,7 +12,9 @@
   input, until every listed peer has revealed; before, it was built from
   whichever reveals had landed. A changed player list is a new round, and going
   back to an earlier list brings its result back. A phone that is not in
-  `peerIds` only watches. Rerolls are stored differently, so they can't be
+  `peerIds` only watches. The draw waits for every listed peer, so an app that
+  freezes its list must refresh it when it rerolls (`mesh-picker` does this
+  today and needs that change before its next build). Rerolls are stored differently, so they can't be
   blocked by writing a huge number. All phones in a room need a build with this
   change. Writes are still unsigned: a hostile peer can stall a round, make
   phones disagree, force rerolls, or edit the list that `peerIds` comes from.

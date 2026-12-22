@@ -116,8 +116,12 @@ const setOf = (reveal: unknown) => asString((reveal as { set?: unknown } | null)
  * choose that result. Writes to the doc are not signed, though: a hostile peer
  * can stall a round or make phones disagree, try other results by rerolling or
  * changing the roster until it likes one, pose as a peer that has not written
- * yet, or edit whatever `peerIds` is built from to leave a phone out, which
- * then only watches.
+ * yet, rewrite the entries of a peer that has left (changing what a late
+ * watcher sees), or edit whatever `peerIds` is built from to leave a phone
+ * out, which then only watches.
+ *
+ * The draw waits for every listed peer. Pass a live list; if you freeze one,
+ * refresh it when you reroll, or a peer that has left keeps `seed` null.
  *
  * Every phone in a room must run a build with this same scheme.
  *
