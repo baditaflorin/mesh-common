@@ -7,6 +7,8 @@
  * scaffold template).
  */
 
+import { HANDOFF_HASH_KEY } from "./fleetPersona";
+
 /**
  * A restrained visual direction chosen by an app, rather than another
  * hard-coded palette. Profiles share the same accessible component system but
@@ -204,10 +206,16 @@ function applyDeepLink(storagePrefix: string): void {
       );
     }
     // Clean the URL so reloads don't re-process and the user sees a tidy bar.
+    // A fleet-identity handoff (`fp=`) in the same link is kept: the persona
+    // hook consumes it on mount and removes it then.
+    const handoff = hash
+      .split("&")
+      .filter((part) => part.split("=", 1)[0] === HANDOFF_HASH_KEY);
     const cleanUrl =
       window.location.origin +
       window.location.pathname +
-      window.location.search;
+      window.location.search +
+      (handoff.length ? `#${handoff.join("&")}` : "");
     window.history.replaceState(null, "", cleanUrl);
   } catch {
     /* localStorage / URL parsing failures are non-fatal */

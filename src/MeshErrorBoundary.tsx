@@ -61,7 +61,7 @@ export class MeshErrorBoundary extends Component<MeshErrorBoundaryProps, State> 
     const { error, info } = this.state;
     if (!error) return "";
     const ua = typeof navigator !== "undefined" ? navigator.userAgent : "?";
-    const url = typeof window !== "undefined" ? window.location.href : "?";
+    const url = typeof window !== "undefined" ? redactedLocation() : "?";
     const lines = [
       `# mesh-* diagnostics`,
       `app: ${this.props.appName ?? "(unknown)"}`,
@@ -185,5 +185,19 @@ export class MeshErrorBoundary extends Component<MeshErrorBoundaryProps, State> 
         </div>
       </div>
     );
+  }
+}
+
+/**
+ * The page URL without its fragment. Fragments carry room ids, invite extras
+ * and fleet-identity write tokens (`#fp=`), and diagnostics get pasted into
+ * public issues.
+ */
+function redactedLocation(): string {
+  try {
+    const { origin, pathname, search, hash } = window.location;
+    return `${origin}${pathname}${search}${hash ? "#<redacted>" : ""}`;
+  } catch {
+    return "?";
   }
 }

@@ -74,7 +74,7 @@ const url = fp.buildHandoffUrl("https://codex.your-other-domain.com");
 // Show as a QR or share link; user opens it on the other origin.
 ```
 
-On the other origin, the hook **auto-consumes** the `#fp=…` fragment on mount and stores `anonId` + `writeToken` + L1 persona. The next render shows the imported nickname. The hash is wiped from the URL.
+On the other origin, the hook **auto-consumes** the `#fp=…` fragment on mount and always removes it from the URL. If the browser has no identity yet (or already has this one) it stores `anonId` + `writeToken` + L1 persona and the next render shows the imported nickname. If it would replace a different identity, the handoff waits in `pendingHandoff` and `FleetIdentityPanel` asks the user to switch or keep theirs (`MeshShell` opens Settings for that).
 
 You can also wire QR rendering directly:
 

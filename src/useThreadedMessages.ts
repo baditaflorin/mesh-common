@@ -21,6 +21,12 @@ import type { YRoom } from "./useYRoom";
  * Signing is opt-in — pass `signWith` from `useSignedWrite` and the hook
  * will store the signature in the record; verification is the caller's
  * responsibility (display chain trust separately).
+ *
+ * Peer input is untrusted. A record is ignored unless its `id` equals its map
+ * key, `by` is a string, `at` is a finite number and `parent` is absent or a
+ * string; this keeps ids unique, so a peer cannot splice one message into
+ * another's subtree. The tree walk is iterative and visits each id once, so a
+ * cycle or a very deep reply chain cannot hang or overflow the tab.
  */
 
 export type ThreadedMessage<T> = {
@@ -64,8 +70,14 @@ export function useThreadedMessages<T = string>(
       setMessages([]);
       return;
     }
-    const map = room.doc.getMap<ThreadedMessage<T>>(mapName);
-    const refresh = () => setMessages(Array.from(map.values()));
+    const map = room.doc.getMap<unknown>(mapName);
+    const refresh = () => {
+      const valid: ThreadedMessage<T>[] = [];
+      for (const [key, value] of map.entries()) {
+        if (isThreadedMessage<T>(key, value)) valid.push(value);
+      }
+      setMessages(valid);
+    };
     refresh();
     map.observe(refresh);
     return () => map.unobserve(refresh);
@@ -93,13 +105,24 @@ export function useThreadedMessages<T = string>(
 
   const threads = useMemo(() => {
     const out: Array<{ node: ThreadedMessage<T>; depth: number }> = [];
-    const roots = childrenIndex.get(undefined) ?? [];
-    const walk = (node: ThreadedMessage<T>, depth: number) => {
-      out.push({ node, depth });
-      const kids = childrenIndex.get(node.id) ?? [];
-      for (const k of kids) walk(k, depth + 1);
+    const seen = new Set<string>();
+    // Explicit stack instead of recursion: a peer can write a reply chain deep
+    // enough to overflow the call stack. Children are pushed in reverse so they
+    // pop in chronological order.
+    const stack: Array<{ node: ThreadedMessage<T>; depth: number }> = [];
+    const pushAll = (nodes: ThreadedMessage<T>[], depth: number) => {
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const node = nodes[i];
+        if (node) stack.push({ node, depth });
+      }
     };
-    for (const r of roots) walk(r, 0);
+    pushAll(childrenIndex.get(undefined) ?? [], 0);
+    for (let entry = stack.pop(); entry; entry = stack.pop()) {
+      if (seen.has(entry.node.id)) continue;
+      seen.add(entry.node.id);
+      out.push(entry);
+      pushAll(childrenIndex.get(entry.node.id) ?? [], entry.depth + 1);
+    }
     return out;
   }, [childrenIndex]);
 
@@ -143,4 +166,16 @@ export function useThreadedMessages<T = string>(
   );
 
   return { flat, threads, byId, repliesOf, post, reply, remove };
+}
+
+function isThreadedMessage<T>(key: string, value: unknown): value is ThreadedMessage<T> {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.id === key &&
+    typeof v.by === "string" &&
+    typeof v.at === "number" &&
+    Number.isFinite(v.at) &&
+    (v.parent === undefined || typeof v.parent === "string")
+  );
 }

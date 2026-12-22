@@ -5,15 +5,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * survive flaky transit / school wifi: the user keeps typing, you keep queuing,
  * and once `online` flips back to true the queue drains through your `flush`.
  *
- * Persistence is opt-in (localStorage by default). Each enqueued item carries
- * an idempotency key — if the network was up but your peer didn't receive
- * the ack (CRDT replicated, ack lost), replay is a no-op as long as your
- * `flush` is idempotent.
+ * Persistence is opt-in: pass a `storageKey` and the queue survives reloads in
+ * localStorage. Without one the queue lives in memory only. Every `mesh-*`
+ * app on GitHub Pages shares one origin, and so one localStorage, so the key
+ * must name your app and room; otherwise another app (or another room) loads
+ * your items and replays them through its own `flush`. Each enqueued item
+ * carries an idempotency key — if the network was up but your peer didn't
+ * receive the ack (CRDT replicated, ack lost), replay is a no-op as long as
+ * your `flush` is idempotent.
  *
  *   const queue = useOfflineQueue<MsgDraft>({
  *     online,
  *     flush: async (item) => sendToRoom(item),
- *     storageKey: "mesh-foo:queue",
+ *     storageKey: `${cfg.storagePrefix}:queue:${roomId}`,
+ *     validate: (p): p is MsgDraft => MsgDraft.safeParse(p).success,
  *   });
  *
  *   onSend(() => queue.enqueue({ id: makeId(), body }));
@@ -39,8 +44,19 @@ export type OfflineQueueOptions<T> = {
   online: boolean;
   /** Idempotent delivery. Throw / reject to retry later. */
   flush: (item: QueueItem<T>) => Promise<void>;
-  /** localStorage key. Pass null to disable persistence. Default `mesh-offline-queue`. */
+  /**
+   * localStorage key; include your app and room (see above). Omit or pass
+   * null for an in-memory queue. Changing the key swaps to that key's queue.
+   * Default: none (in-memory). Up to 0.13.0 the default was the shared key
+   * `mesh-offline-queue`, which leaked items between apps; it is no longer read.
+   */
   storageKey?: string | null;
+  /**
+   * Check a persisted payload before it is loaded. localStorage is shared by
+   * every app on the origin, so treat what comes back as untrusted. Items
+   * that fail are dropped. Default: accept any payload.
+   */
+  validate?: (payload: unknown) => boolean;
   /** ms between drain attempts when items are still queued. Default 1_000. */
   retryMs?: number;
   /** Drop items older than this. Default Infinity (never). */
@@ -59,17 +75,42 @@ export type OfflineQueueApi<T> = {
   clear: () => void;
 };
 
-function loadFromStorage<T>(key: string | null | undefined): QueueItem<T>[] {
+function loadFromStorage<T>(
+  key: string | null | undefined,
+  validate?: (payload: unknown) => boolean,
+): QueueItem<T>[] {
   if (!key || typeof localStorage === "undefined") return [];
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (it): it is QueueItem<T> =>
-        it && typeof it === "object" && typeof it.id === "string" && typeof it.enqueuedAt === "number",
-    );
+    const out: QueueItem<T>[] = [];
+    const seen = new Set<string>();
+    for (const it of parsed) {
+      if (!it || typeof it !== "object") continue;
+      const { id, payload, enqueuedAt, attempts } = it as Record<string, unknown>;
+      if (typeof id !== "string" || seen.has(id)) continue;
+      if (typeof enqueuedAt !== "number" || !Number.isFinite(enqueuedAt)) continue;
+      if (!("payload" in it)) continue;
+      if (validate) {
+        let ok = false;
+        try {
+          ok = validate(payload) === true;
+        } catch {
+          ok = false;
+        }
+        if (!ok) continue;
+      }
+      seen.add(id);
+      out.push({
+        id,
+        payload: payload as T,
+        enqueuedAt,
+        attempts: typeof attempts === "number" && Number.isFinite(attempts) && attempts >= 0 ? attempts : 0,
+      });
+    }
+    return out;
   } catch {
     return [];
   }
@@ -89,18 +130,35 @@ export function useOfflineQueue<T>(opts: OfflineQueueOptions<T>): OfflineQueueAp
   const {
     online,
     flush,
-    storageKey = "mesh-offline-queue",
+    storageKey = null,
+    validate,
     retryMs = 1_000,
     maxAgeMs = Infinity,
     maxItems = 200,
   } = opts;
 
-  const [items, setItems] = useState<QueueItem<T>[]>(() => loadFromStorage<T>(storageKey));
+  const validateRef = useRef(validate);
+  validateRef.current = validate;
+  const [items, setItems] = useState<QueueItem<T>[]>(() => loadFromStorage<T>(storageKey, validate));
   const itemsRef = useRef(items);
   const inFlight = useRef<Set<string>>(new Set());
-  const draining = useRef(false);
+  // The previous drain loop. A new loop waits for it, so two loops never
+  // flush at once and a cancelled loop can't leave the queue stuck.
+  const loopRef = useRef<Promise<void>>(Promise.resolve());
   const flushRef = useRef(flush);
   flushRef.current = flush;
+
+  // The key the in-memory items belong to. On a key change (room switch) the
+  // new key's queue is loaded before anything else in this render can write,
+  // so one room's items are never saved under another room's key.
+  const keyRef = useRef(storageKey);
+  if (keyRef.current !== storageKey) {
+    keyRef.current = storageKey;
+    const loaded = loadFromStorage<T>(storageKey, validateRef.current);
+    itemsRef.current = loaded;
+    inFlight.current = new Set();
+    setItems(loaded);
+  }
 
   const commit = useCallback(
     (next: QueueItem<T>[]) => {
@@ -142,50 +200,62 @@ export function useOfflineQueue<T>(opts: OfflineQueueOptions<T>): OfflineQueueAp
 
     let cancelled = false;
     let retryHandle: ReturnType<typeof setTimeout> | null = null;
+    let wake: (() => void) | null = null;
+    const key = storageKey;
+    const previous = loopRef.current;
 
     const drain = async () => {
-      if (cancelled || draining.current) return;
-      draining.current = true;
-      try {
-        while (!cancelled && itemsRef.current.length > 0) {
-          // Drop too-old items first.
-          if (Number.isFinite(maxAgeMs)) {
-            const cutoff = Date.now() - maxAgeMs;
-            const fresh = itemsRef.current.filter((i) => i.enqueuedAt >= cutoff);
-            if (fresh.length !== itemsRef.current.length) commit(fresh);
-            if (fresh.length === 0) break;
-          }
-          const head = itemsRef.current[0]!;
-          if (inFlight.current.has(head.id)) break;
-          inFlight.current.add(head.id);
-          try {
-            await flushRef.current({ ...head, attempts: head.attempts + 1 });
-            inFlight.current.delete(head.id);
-            commit(itemsRef.current.filter((i) => i.id !== head.id));
-          } catch {
-            inFlight.current.delete(head.id);
-            commit(
-              itemsRef.current.map((i) =>
-                i.id === head.id ? { ...i, attempts: i.attempts + 1 } : i,
-              ),
-            );
-            // Back off and retry.
-            await new Promise<void>((resolve) => {
-              retryHandle = setTimeout(resolve, retryMs);
-            });
-          }
+      await previous;
+      while (!cancelled && itemsRef.current.length > 0) {
+        // Drop too-old items first.
+        if (Number.isFinite(maxAgeMs)) {
+          const cutoff = Date.now() - maxAgeMs;
+          const fresh = itemsRef.current.filter((i) => i.enqueuedAt >= cutoff);
+          if (fresh.length !== itemsRef.current.length) commit(fresh);
+          if (fresh.length === 0) break;
         }
-      } finally {
-        draining.current = false;
+        const head = itemsRef.current[0]!;
+        if (inFlight.current.has(head.id)) break;
+        inFlight.current.add(head.id);
+        try {
+          await flushRef.current({ ...head, attempts: head.attempts + 1 });
+          inFlight.current.delete(head.id);
+          if (keyRef.current !== key) {
+            // The key changed mid-flush: settle the delivered item in the
+            // old key's storage only and leave the new key's queue alone.
+            saveToStorage(key, loadFromStorage<T>(key).filter((i) => i.id !== head.id));
+            break;
+          }
+          commit(itemsRef.current.filter((i) => i.id !== head.id));
+        } catch {
+          inFlight.current.delete(head.id);
+          if (keyRef.current !== key) break;
+          commit(
+            itemsRef.current.map((i) =>
+              i.id === head.id ? { ...i, attempts: i.attempts + 1 } : i,
+            ),
+          );
+          // Back off and retry. Cleanup wakes this wait, so a cancelled loop
+          // always finishes and the next loop can start.
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            retryHandle = setTimeout(resolve, retryMs);
+          });
+          wake = null;
+        }
       }
     };
 
-    void drain();
+    const loop = drain().catch(() => {
+      /* flush errors are handled above; never reject the chain */
+    });
+    loopRef.current = loop;
     return () => {
       cancelled = true;
       if (retryHandle) clearTimeout(retryHandle);
+      (wake as (() => void) | null)?.();
     };
-  }, [online, items.length, commit, retryMs, maxAgeMs]);
+  }, [online, items.length, commit, retryMs, maxAgeMs, storageKey]);
 
   return { size: items.length, pending: items, enqueue, ack, clear };
 }

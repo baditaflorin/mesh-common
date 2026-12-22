@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useFleetPersona } from "../src/useFleetPersona";
+import { __resetPendingHandoffForTests, useFleetPersona } from "../src/useFleetPersona";
 import { FleetAvatar } from "../src/FleetAvatar";
 import {
   writeFleetLocalPersona,
@@ -10,6 +10,7 @@ import {
   readFleetLocalPersona,
   readAnonId,
   readWriteToken,
+  setRemoteCredentials,
   DEFAULT_PERSONA,
 } from "../src/fleetPersona";
 
@@ -18,6 +19,7 @@ const APP = "harness-app";
 function wipe() {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
+  __resetPendingHandoffForTests();
 }
 
 beforeEach(wipe);
@@ -152,6 +154,87 @@ describe("useFleetPersona", () => {
     const url = captured!.buildHandoffUrl("https://other.example");
     expect(url).toMatch(/^https:\/\/other\.example\/#fp=/);
     expect(url).toContain("#fp=");
+  });
+});
+
+describe("useFleetPersona handoff gate", () => {
+  const mine = { anonId: "d".repeat(32), writeToken: "e".repeat(32) };
+  const theirs = { anonId: "a1".repeat(16), writeToken: "b2".repeat(16) };
+  function linkTo(creds: { anonId: string; writeToken: string }, nickname: string) {
+    const payload = btoa(JSON.stringify({ v: 1, ...creds, p: { nickname } }));
+    window.history.replaceState(null, "", `/#r=room&fp=${encodeURIComponent(payload)}`);
+  }
+
+  it("a link cannot silently replace existing credentials", () => {
+    setRemoteCredentials(mine.anonId, mine.writeToken);
+    writeFleetLocalPersona({ ...DEFAULT_PERSONA, nickname: "me" });
+    linkTo(theirs, "mallory");
+    let api: ReturnType<typeof useFleetPersona> | null = null;
+    render(<Harness onApi={(a) => (api = a)} />);
+    expect(readAnonId()).toBe(mine.anonId);
+    expect(readWriteToken()).toBe(mine.writeToken);
+    expect(readFleetLocalPersona()?.nickname).toBe("me");
+    expect(api!.label).toBe("me");
+    expect(api!.pendingHandoff).toEqual({
+      persona: expect.objectContaining({ nickname: "mallory" }),
+      anonIdPrefix: theirs.anonId.slice(0, 8),
+    });
+    expect(JSON.stringify(api!.pendingHandoff)).not.toContain(theirs.writeToken);
+    // The token left the address bar; the room parameter stayed.
+    expect(window.location.hash).toBe("#r=room");
+  });
+
+  it("acceptHandoff switches identity; every instance sees the result", () => {
+    setRemoteCredentials(mine.anonId, mine.writeToken);
+    linkTo(theirs, "carried");
+    let first: ReturnType<typeof useFleetPersona> | null = null;
+    let second: ReturnType<typeof useFleetPersona> | null = null;
+    render(<Harness onApi={(a) => (first = a)} />);
+    render(<Harness onApi={(a) => (second = a)} />);
+    expect(second!.pendingHandoff?.anonIdPrefix).toBe(theirs.anonId.slice(0, 8));
+    act(() => second!.acceptHandoff());
+    expect(readAnonId()).toBe(theirs.anonId);
+    expect(readWriteToken()).toBe(theirs.writeToken);
+    expect(readFleetLocalPersona()?.nickname).toBe("carried");
+    expect(first!.pendingHandoff).toBe(null);
+    expect(first!.label).toBe("carried");
+  });
+
+  it("dismissHandoff keeps the current identity", () => {
+    setRemoteCredentials(mine.anonId, mine.writeToken);
+    linkTo(theirs, "mallory");
+    let api: ReturnType<typeof useFleetPersona> | null = null;
+    render(<Harness onApi={(a) => (api = a)} />);
+    act(() => api!.dismissHandoff());
+    expect(api!.pendingHandoff).toBe(null);
+    expect(readAnonId()).toBe(mine.anonId);
+    expect(readWriteToken()).toBe(mine.writeToken);
+    act(() => api!.acceptHandoff());
+    expect(readAnonId()).toBe(mine.anonId);
+  });
+
+  it("a link carrying this browser's own credentials applies without asking", () => {
+    setRemoteCredentials(mine.anonId, mine.writeToken);
+    linkTo(mine, "me-elsewhere");
+    let api: ReturnType<typeof useFleetPersona> | null = null;
+    render(<Harness onApi={(a) => (api = a)} />);
+    expect(api!.pendingHandoff).toBe(null);
+    expect(readFleetLocalPersona()?.nickname).toBe("me-elsewhere");
+  });
+
+  it("importHandoff goes through the same gate", () => {
+    setRemoteCredentials(mine.anonId, mine.writeToken);
+    let api: ReturnType<typeof useFleetPersona> | null = null;
+    render(<Harness onApi={(a) => (api = a)} />);
+    linkTo(theirs, "mallory");
+    let consumed = false;
+    act(() => {
+      consumed = api!.importHandoff();
+    });
+    expect(consumed).toBe(true);
+    expect(readAnonId()).toBe(mine.anonId);
+    expect(api!.pendingHandoff?.persona.nickname).toBe("mallory");
+    expect(window.location.hash).toBe("#r=room");
   });
 });
 

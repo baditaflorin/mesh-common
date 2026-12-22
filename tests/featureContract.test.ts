@@ -85,4 +85,69 @@ describe("useTypedArray", () => {
     expect(() => result.current.push({ msg: "ok", at: 2 })).not.toThrow();
     expect(() => result.current.push({ msg: 1 } as never)).toThrow();
   });
+
+  describe("delete uses indexes into the filtered items", () => {
+    function setup(raw: unknown[]) {
+      const room = createMockRoom();
+      const arr = room.doc.getArray<unknown>("list");
+      arr.push(raw);
+      const hook = renderHook(() => useTypedArray(room, "list", z.string()));
+      return { arr, hook };
+    }
+
+    it("delete(0) removes the first valid item, not a peer's invalid entry", () => {
+      const { arr, hook } = setup([123, "a", "b"]);
+      expect(hook.result.current.items).toEqual(["a", "b"]);
+      act(() => hook.result.current.delete(0));
+      expect(arr.toArray()).toEqual([123, "b"]);
+      expect(hook.result.current.items).toEqual(["b"]);
+    });
+
+    it("delete(1) and ranges skip interleaved invalid entries", () => {
+      const { arr, hook } = setup(["a", { bad: 1 }, "b", null, "c"]);
+      act(() => hook.result.current.delete(1));
+      expect(arr.toArray()).toEqual(["a", { bad: 1 }, null, "c"]);
+      act(() => hook.result.current.delete(0, 2));
+      expect(arr.toArray()).toEqual([{ bad: 1 }, null]);
+    });
+
+    it("a count past the end deletes only the existing items", () => {
+      const { arr, hook } = setup([7, "a", "b"]);
+      act(() => hook.result.current.delete(1, 10));
+      expect(arr.toArray()).toEqual([7, "a"]);
+    });
+
+    it("ignores out-of-range, negative and non-integer arguments", () => {
+      const { arr, hook } = setup([7, "a", "b"]);
+      for (const [i, c] of [
+        [5, 1],
+        [-1, 1],
+        [0.5, 1],
+        [0, 0],
+        [0, -2],
+        [Number.NaN, 1],
+      ] as const) {
+        act(() => hook.result.current.delete(i, c));
+      }
+      expect(arr.toArray()).toEqual([7, "a", "b"]);
+    });
+
+    it("still deletes the rendered item when a remote insert shifts positions", () => {
+      const { arr, hook } = setup([{ x: 1 }, "a", "b"]);
+      const staleDelete = hook.result.current.delete;
+      // A peer inserts at the front after our render but before the click.
+      act(() => arr.insert(0, ["z", 99]));
+      act(() => staleDelete(0));
+      expect(arr.toArray()).toEqual(["z", 99, { x: 1 }, "b"]);
+    });
+
+    it("deletes in one transaction", () => {
+      const { arr, hook } = setup([0, "a", 1, "b", 2, "c"]);
+      let updates = 0;
+      arr.doc!.on("update", () => updates++);
+      act(() => hook.result.current.delete(0, 3));
+      expect(arr.toArray()).toEqual([0, 1, 2]);
+      expect(updates).toBe(1);
+    });
+  });
 });

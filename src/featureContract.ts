@@ -43,8 +43,14 @@ export type TypedArray<S extends ZodTypeAny> = {
   items: ZOut<S>[];
   push: (value: ZOut<S>) => void;
   safePush: (value: unknown) => { ok: true } | { ok: false; error: string };
+  /**
+   * Delete `count` items starting at `index`. Indexes refer to `items` (the
+   * valid, filtered view), not to the raw Y.Array, so invalid entries a peer
+   * wrote never shift which item is removed.
+   */
   delete: (index: number, count?: number) => void;
   size: number;
+  /** `index` here is the raw Y.Array position of the invalid entry. */
   lastInvalid: { index: number; error: string }[];
 };
 
@@ -147,11 +153,17 @@ export function useTypedArray<S extends ZodTypeAny>(
   return useMemo<TypedArray<S>>(() => {
     const items: ZOut<S>[] = [];
     const lastInvalid: { index: number; error: string }[] = [];
+    // For each item in `items`: its raw Y.Array position and raw value at render.
+    const rawIndex: number[] = [];
+    const rawValue: unknown[] = [];
     if (arr) {
       arr.toArray().forEach((raw, i) => {
         const parsed = (schema as ZodType<ZOut<S>>).safeParse(raw);
-        if (parsed.success) items.push(parsed.data);
-        else {
+        if (parsed.success) {
+          items.push(parsed.data);
+          rawIndex.push(i);
+          rawValue.push(raw);
+        } else {
           const msg = describeIssue(parsed.error);
           lastInvalid.push({ index: i, error: msg });
           optsRef.current.onInvalid?.(String(i), msg, raw);
@@ -176,7 +188,27 @@ export function useTypedArray<S extends ZodTypeAny>(
         arr?.push([parsed.data]);
         return { ok: true };
       },
-      delete: (i, c = 1) => arr?.delete(i, c),
+      delete: (i, c = 1) => {
+        if (!arr || !Number.isInteger(i) || !Number.isInteger(c) || i < 0 || c <= 0) return;
+        const end = Math.min(i + c, items.length);
+        if (i >= end) return;
+        // Resolve each target to its current raw position. A remote edit can
+        // land between render and this call, so if the slot no longer holds
+        // the value we rendered, look the value up again; skip it if it's gone.
+        const current = arr.toArray();
+        const targets: number[] = [];
+        for (let k = i; k < end; k++) {
+          const at = rawIndex[k] ?? -1;
+          const pos = current[at] === rawValue[k] ? at : current.indexOf(rawValue[k]);
+          if (pos >= 0 && !targets.includes(pos)) targets.push(pos);
+        }
+        targets.sort((a, b) => b - a);
+        const run = () => {
+          for (const pos of targets) arr.delete(pos, 1);
+        };
+        if (arr.doc) arr.doc.transact(run);
+        else run();
+      },
       lastInvalid,
     };
   }, [arr, schema, tick]);

@@ -94,4 +94,26 @@ describe("MeshErrorBoundary", () => {
     expect(blob).toContain("kaboom");
     spy.mockRestore();
   });
+
+  it("diagnostics never include the URL fragment (room ids, fleet write tokens)", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const token = "c".repeat(32);
+    window.history.replaceState(null, "", `/app/?view=1#r=secret-room&fp=${token}`);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { getAllByRole } = render(
+      <MeshErrorBoundary appName="mesh-x" version="9.9.9">
+        <Boom throwIt />
+      </MeshErrorBoundary>,
+    );
+    await act(async () => {
+      fireEvent.click(getAllByRole("button", { name: /copy diagnostics/i })[0]!);
+    });
+    const blob = writeText.mock.calls[0]?.[0] as string;
+    expect(blob).toContain(`url: ${window.location.origin}/app/?view=1#<redacted>`);
+    expect(blob).not.toContain(token);
+    expect(blob).not.toContain("secret-room");
+    window.history.replaceState(null, "", "/");
+    spy.mockRestore();
+  });
 });

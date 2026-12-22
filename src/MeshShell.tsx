@@ -28,6 +28,7 @@ import { MeshAppBar, type MeshAppBarState } from "./ui/MeshAppBar";
 import { MeshBreadcrumbs } from "./ui/MeshBreadcrumbs";
 import { getMeshVisualProfileTokens } from "./ui/MeshVisualProfile";
 import { FleetIdentityPanel } from "./FleetIdentityPanel";
+import { useFleetPersona } from "./useFleetPersona";
 
 type Props = {
   config: MeshConfig;
@@ -164,6 +165,19 @@ function MeshShellContent({
   // lifecycle or diagnostics.
   const hasRoomOwner = room !== undefined || Boolean(reported);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Read a fleet-identity handoff (`#fp=`) as soon as the shell mounts, so the
+  // write token leaves the address bar at once rather than when Settings is
+  // first opened. No service URL: this instance never fetches. A handoff that
+  // would replace the current identity opens Settings, where
+  // FleetIdentityPanel asks the user.
+  const fleetIdentity = useFleetPersona({
+    appName: config.storagePrefix,
+    autoImportHandoff: fleetIdentityServiceUrl !== null,
+  });
+  const handoffWaiting = fleetIdentityServiceUrl !== null && fleetIdentity.pendingHandoff !== null;
+  useEffect(() => {
+    if (handoffWaiting) setSettingsOpen(true);
+  }, [handoffWaiting]);
   const chain = useInviteChain(activeRoom, config);
   useMeshBeacon({
     app: config.appName,
