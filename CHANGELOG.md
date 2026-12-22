@@ -73,6 +73,13 @@
   queued items through its own `flush`; that key is no longer read. Pass a
   key naming your app and room. Persisted items are now shape-checked and can
   be filtered with the new `validate` option.
+- Dependencies with open security alerts are updated. `zod`, the one runtime
+  dependency affected, now has a floor of `^4.6.6` (memory exhaustion while
+  validating, GHSA-mrhx-c7xc-m3w5), so an app can no longer resolve the older
+  4.4.x against this package. In this repo's own lockfile: `vite` 8.3.8,
+  `vitest` 4.1.12, `undici` 7.30.2, `source-map-js` 1.2.2, `ws` 8.23.0 and
+  `parse5` 8.1.1. The exact `overrides` for `undici` and `@vitest/mocker`,
+  which held both at vulnerable versions, are removed.
 
 ### Fixed
 
