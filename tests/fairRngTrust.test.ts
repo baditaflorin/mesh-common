@@ -5,46 +5,86 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import * as Y from "yjs";
 import { createMockRoom, linkMockRooms } from "../testing/createMockRoom";
 import { commit, sha256Hex } from "../src/commitReveal";
-import { useFairRng } from "../src/useFairRng";
+import { slotFor, useFairRng, type FairRng } from "../src/useFairRng";
 import { useCommitRevealHook } from "../src/useCommitRevealHook";
 import { useRoster } from "../src/useRoster";
 import type { YRoom } from "../src/useYRoom";
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
-/** The fair-RNG wire format, as another peer would compute it. */
-const bound = (id: string, salt: string, epoch = 0) =>
-  sha256Hex(JSON.stringify(["mesh-fair-rng", 2, "mock-room", "k", epoch, id, salt]));
+// The fair-RNG wire format, as another peer would compute it.
+const commitmentOf = (members: string[], id: string, salt: string, epoch = 0) =>
+  sha256Hex(JSON.stringify(["mesh-fair-rng", 3, "mock-room", "k", epoch, members, id, salt]));
+const digestOf = (commitments: string[]) => sha256Hex(JSON.stringify(commitments));
 
+type Reveal = { salt: string; set: string };
 const commits = (room: YRoom, epoch = 0) => room.doc.getMap<string>(`k:${epoch}:commits`);
-const reveals = (room: YRoom, epoch = 0) =>
-  room.doc.getMap<{ salt: string; set?: string[][] }>(`k:${epoch}:reveals`);
-const rounds = (room: YRoom) => room.doc.getArray<number>("k:rounds");
-const epochOf = (room: YRoom) => rounds(room).length;
+const reveals = (room: YRoom, epoch = 0) => room.doc.getMap<Reveal>(`k:${epoch}:reveals`);
+const rerolls = (room: YRoom) => room.doc.getMap<unknown>("k:rounds");
 
-/** The seed everyone would derive from these (peerId, salt) pairs. */
-const seedOf = async (pairs: string[][], epoch = 0) => {
-  const digest = await sha256Hex(
-    JSON.stringify(["mesh-fair-rng-seed", 2, "mock-room", "k", epoch, pairs]),
-  );
-  return parseInt(digest.slice(0, 8), 16) / 0x100000000;
+type Hook = {
+  room: YRoom;
+  result: { current: FairRng };
+  rerender: (props: { ids: string[] }) => void;
+  unmount: () => void;
 };
 
-function draw(room: YRoom, peerIds: string[]) {
+function draw(room: YRoom, peerIds: string[]): Hook {
   const hook = renderHook(({ ids }) => useFairRng(room, "k", { peerIds: ids }), {
     initialProps: { ids: peerIds },
   });
   return Object.assign(hook, { room });
 }
 
+/** Link a room to others and exchange what each already holds. */
+function connect(room: YRoom, others: YRoom[]) {
+  for (const other of others) linkMockRooms(room, other);
+  act(() => {
+    for (const other of others) {
+      Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(other.doc), "remote");
+      Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(room.doc), "remote");
+    }
+  });
+}
+
+/** Phones that show up one at a time, each mounting before it has synced. */
+function joinOneByOne(ids: string[]) {
+  const hooks: Hook[] = [];
+  for (const [i, peerId] of ids.entries()) {
+    const room = createMockRoom({ peerId });
+    const list = ids.slice(0, i + 1);
+    const hook = draw(room, [peerId]);
+    connect(
+      room,
+      hooks.map((h) => h.room),
+    );
+    hooks.push(hook);
+    for (const h of hooks) h.rerender({ ids: list });
+  }
+  return hooks;
+}
+
+const agree = (hooks: Hook[], contributors = hooks.length) =>
+  waitFor(() => {
+    for (const h of hooks) {
+      expect(h.result.current.ready).toBe(true);
+      expect(h.result.current.contributors).toBe(contributors);
+      expect(h.result.current.seed).toBe(hooks[0]!.result.current.seed);
+    }
+  });
+
 describe("useFairRng against a hostile peer", () => {
+  const both = ["alice", "mallory"];
+
   it("does not accept a copy of another peer's commitment and reveal", async () => {
     const room = createMockRoom({ peerId: "alice" });
-    const { result } = draw(room, ["alice", "mallory"]);
-    await waitFor(() => expect(commits(room).get("alice")).toBeDefined());
-    act(() => void commits(room).set("mallory", commits(room).get("alice")!));
-    await waitFor(() => expect(reveals(room).get("alice")).toBeDefined());
-    act(() => void reveals(room).set("mallory", reveals(room).get("alice")!));
+    const { result } = draw(room, both);
+    const alice = slotFor(both, "alice");
+    const mallory = slotFor(both, "mallory");
+    await waitFor(() => expect(commits(room).get(alice)).toBeDefined());
+    act(() => void commits(room).set(mallory, commits(room).get(alice)!));
+    await waitFor(() => expect(reveals(room).get(alice)).toBeDefined());
+    act(() => void reveals(room).set(mallory, reveals(room).get(alice)!));
     await settle();
     expect(result.current.ready).toBe(false);
     expect(result.current.seed).toBeNull();
@@ -52,158 +92,104 @@ describe("useFairRng against a hostile peer", () => {
 
   it("gives no seed while a participant withholds its reveal", async () => {
     const room = createMockRoom({ peerId: "alice" });
-    const { result } = draw(room, ["alice", "mallory"]);
-    const hash = await bound("mallory", "m1");
-    act(() => void commits(room).set("mallory", hash));
+    const { result } = draw(room, both);
+    const hash = await commitmentOf(both, "mallory", "m1");
+    act(() => void commits(room).set(slotFor(both, "mallory"), hash));
     await waitFor(() => expect(result.current.contributors).toBe(1));
     expect(result.current.seed).toBeNull();
     expect(result.current.shuffle([1, 2, 3, 4, 5])).toEqual([1, 2, 3, 4, 5]);
     expect(result.current.pick([1, 2])).toBeNull();
   });
 
-  it("ignores an entry overwritten after the set is locked", async () => {
+  it("ignores an entry overwritten after the commitments are locked", async () => {
     const room = createMockRoom({ peerId: "alice" });
-    const { result } = draw(room, ["alice", "bob"]);
-    const genuine = await bound("bob", "bob-salt");
-    const forged = await bound("bob", "chosen-later");
-    act(() => void commits(room).set("bob", genuine));
-    await waitFor(() => expect(reveals(room).get("alice")).toBeDefined());
+    const { result } = draw(room, both);
+    const alice = slotFor(both, "alice");
+    const mallory = slotFor(both, "mallory");
+    const genuine = await commitmentOf(both, "mallory", "first");
+    const forged = await commitmentOf(both, "mallory", "chosen-later");
+    act(() => void commits(room).set(mallory, genuine));
+    await waitFor(() => expect(reveals(room).get(alice)).toBeDefined());
+    const set = reveals(room).get(alice)!.set;
+    const forgedSet = await digestOf([commits(room).get(alice)!, forged]);
 
     act(() => {
-      commits(room).set("bob", forged);
-      reveals(room).set("bob", { salt: "chosen-later" });
+      commits(room).set(mallory, forged);
+      reveals(room).set(mallory, { salt: "chosen-later", set: forgedSet });
     });
     await settle();
     expect(result.current.seed).toBeNull();
 
-    act(() => void reveals(room).set("bob", { salt: "bob-salt" }));
+    act(() => void reveals(room).set(mallory, { salt: "first", set }));
     await waitFor(() => expect(result.current.ready).toBe(true));
     const seed = result.current.seed;
 
-    act(() => void reveals(room).set("bob", { salt: "chosen-later" }));
+    act(() => void reveals(room).set(mallory, { salt: "chosen-later", set: forgedSet }));
     await settle();
     expect(result.current.seed).toBe(seed);
+  });
+
+  it("gives no seed when a member declares a different set", async () => {
+    const room = createMockRoom({ peerId: "alice" });
+    const { result } = draw(room, both);
+    const hash = await commitmentOf(both, "mallory", "m1");
+    act(() => {
+      commits(room).set(slotFor(both, "mallory"), hash);
+      reveals(room).set(slotFor(both, "mallory"), { salt: "m1", set: "something else" });
+    });
+    await settle();
+    expect(result.current.seed).toBeNull();
   });
 
   it("restores its own commitment and reveal when they are overwritten", async () => {
     const room = createMockRoom({ peerId: "alice" });
     draw(room, ["alice"]);
-    await waitFor(() => expect(reveals(room).get("alice")).toBeDefined());
-    const hash = commits(room).get("alice");
-    const salt = reveals(room).get("alice")!.salt;
+    const slot = slotFor(["alice"], "alice");
+    await waitFor(() => expect(reveals(room).get(slot)).toBeDefined());
+    const hash = commits(room).get(slot);
+    const salt = reveals(room).get(slot)!.salt;
     act(() => {
-      commits(room).set("alice", "0".repeat(64));
-      reveals(room).set("alice", { salt: "not-mine" });
+      commits(room).set(slot, "0".repeat(64));
+      reveals(room).set(slot, { salt: "not-mine", set: "x" });
     });
     await waitFor(() => {
-      expect(commits(room).get("alice")).toBe(hash);
-      expect(reveals(room).get("alice")!.salt).toBe(salt);
+      expect(commits(room).get(slot)).toBe(hash);
+      expect(reveals(room).get(slot)!.salt).toBe(salt);
     });
   });
 
-  it("starts a new round for a participant who arrives after the draw", async () => {
-    const roomA = createMockRoom({ peerId: "alice" });
-    const roomB = createMockRoom({ peerId: "bob" });
-    const a = draw(roomA, ["alice"]);
-    await waitFor(() => expect(a.result.current.ready).toBe(true));
-
-    const unlink = linkMockRooms(roomA, roomB);
-    const b = draw(roomB, ["alice", "bob"]);
-    a.rerender({ ids: ["alice", "bob"] });
-    // The link only relays new writes, so hand bob the state alice already has.
-    act(() => Y.applyUpdate(roomB.doc, Y.encodeStateAsUpdate(roomA.doc), "remote"));
-
-    await waitFor(() => {
-      expect(epochOf(roomA)).toBeGreaterThan(0);
-      expect(a.result.current.ready).toBe(true);
-      expect(b.result.current.ready).toBe(true);
-      expect(a.result.current.contributors).toBe(2);
-      expect(b.result.current.seed).toBe(a.result.current.seed);
-    });
-    unlink();
-  });
-
-  it("never adds a late entry to a finished draw", async () => {
+  it("draws afresh for a new list, and brings the old result back with the old list", async () => {
     const room = createMockRoom({ peerId: "alice" });
     const { result, rerender } = draw(room, ["alice"]);
     await waitFor(() => expect(result.current.ready).toBe(true));
-    const seed = result.current.seed;
-    const ground = await bound("mallory", "ground");
-    act(() => {
-      commits(room).set("mallory", ground);
-      reveals(room).set("mallory", { salt: "ground" });
-    });
-    rerender({ ids: ["alice", "mallory"] });
-    await settle();
-    expect(result.current.seed).toBe(seed);
+    const solo = result.current.seed;
 
-    // Claiming a set of its own forces a new round, with new commitments.
-    act(() => {
-      reveals(room).set("mallory", { salt: "ground", set: [["mallory", ground]] });
-    });
-    await waitFor(() => expect(epochOf(room)).toBe(1));
+    // Entries planted against the finished draw don't join it.
+    act(() => void commits(room).set(slotFor(["alice"], "mallory"), "planted"));
+    rerender({ ids: both });
     expect(result.current.seed).toBeNull();
-  });
-
-  it("starts a new round when a locked participant leaves without revealing", async () => {
-    const room = createMockRoom({ peerId: "alice" });
-    const { result, rerender } = draw(room, ["alice", "bob"]);
-    const hash = await bound("bob", "b1");
-    act(() => void commits(room).set("bob", hash));
-    await waitFor(() => expect(result.current.contributors).toBe(1));
     rerender({ ids: ["alice"] });
-    await waitFor(() => expect(result.current.ready).toBe(true));
-    expect(epochOf(room)).toBe(1);
+    expect(result.current.seed).toBe(solo);
   });
 
   it("cannot be handed a chosen draw by being left out and put back", async () => {
     const room = createMockRoom({ peerId: "alice" });
     const { result, rerender } = draw(room, ["alice"]);
     await waitFor(() => expect(result.current.ready).toBe(true));
-    const aliceHash = commits(room).get("alice")!;
-    const aliceSalt = reveals(room).get("alice")!.salt;
+    const aliceSalt = reveals(room).get(slotFor(["alice"], "alice"))!.salt;
 
-    // Alice's salt is public. Mallory picks hers knowing it, then lists both.
-    const hash = await bound("mallory", "chosen");
-    const forged = await seedOf([
-      ["alice", aliceSalt],
-      ["mallory", "chosen"],
-    ]);
+    // Mallory picks her salt knowing Alice's, then lists them both.
+    const hash = await commitmentOf(both, "mallory", "chosen");
     rerender({ ids: ["mallory"] });
-    act(() => {
-      commits(room).set("mallory", hash);
-      reveals(room).set("mallory", {
-        salt: "chosen",
-        set: [
-          ["alice", aliceHash],
-          ["mallory", hash],
-        ],
-      });
-    });
+    act(() => void commits(room).set(slotFor(both, "mallory"), hash));
     await settle();
-    rerender({ ids: ["alice", "mallory"] });
-    await settle();
-    expect(result.current.seed).not.toBe(forged);
-    expect(epochOf(room)).toBe(1);
+    rerender({ ids: both });
+    await waitFor(() => expect(reveals(room).get(slotFor(both, "alice"))).toBeDefined());
+    // The new list is a new round, and Alice has a salt Mallory hasn't seen.
+    expect(reveals(room).get(slotFor(both, "alice"))!.salt).not.toBe(aliceSalt);
   });
 
-  it("lets a phone outside the list watch the room's result", async () => {
-    const roomA = createMockRoom({ peerId: "alice" });
-    const a = draw(roomA, ["alice"]);
-    await waitFor(() => expect(a.result.current.ready).toBe(true));
-
-    // A late phone draws alone before syncing, then learns the frozen list.
-    const roomB = createMockRoom({ peerId: "late" });
-    const b = draw(roomB, ["late"]);
-    await waitFor(() => expect(b.result.current.ready).toBe(true));
-    act(() => Y.applyUpdate(roomB.doc, Y.encodeStateAsUpdate(roomA.doc), "remote"));
-    b.rerender({ ids: ["alice"] });
-
-    await waitFor(() => expect(b.result.current.seed).toBe(a.result.current.seed));
-    expect(epochOf(roomB)).toBe(0);
-  });
-
-  it("does not let an older round be brought back", async () => {
+  it("does not let an earlier reroll be brought back", async () => {
     const room = createMockRoom({ peerId: "alice" });
     const { result } = draw(room, ["alice"]);
     await waitFor(() => expect(result.current.ready).toBe(true));
@@ -213,8 +199,8 @@ describe("useFairRng against a hostile peer", () => {
     const second = result.current.seed;
     expect(second).not.toBe(first);
 
-    act(() => rounds(room).delete(0, rounds(room).length));
-    await waitFor(() => expect(epochOf(room)).toBe(1));
+    act(() => void rerolls(room).delete("1"));
+    await waitFor(() => expect(rerolls(room).size).toBe(1));
     expect(result.current.seed).toBe(second);
   });
 
@@ -224,166 +210,117 @@ describe("useFairRng against a hostile peer", () => {
     await waitFor(() => expect(first.result.current.ready).toBe(true));
     const seed = first.result.current.seed;
     first.unmount();
-    const second = draw(room, ["alice"]);
-    expect(second.result.current.seed).toBe(seed);
-  });
-});
-
-describe("useFairRng: every phone ends on the same result", () => {
-  function phones(ids: string[]) {
-    const rooms = ids.map((peerId) => createMockRoom({ peerId }));
-    for (const [i, a] of rooms.entries()) for (const b of rooms.slice(i + 1)) linkMockRooms(a, b);
-    return { rooms, hooks: rooms.map((room) => draw(room, ids)) };
-  }
-  const agree = (hooks: Array<{ result: { current: ReturnType<typeof useFairRng> } }>) =>
-    waitFor(() => {
-      for (const h of hooks) {
-        expect(h.result.current.ready).toBe(true);
-        expect(h.result.current.seed).toBe(hooks[0]!.result.current.seed);
-      }
-    });
-
-  it("after one phone sleeps through a reroll and wakes", async () => {
-    const all = ["alice", "bob", "carol"];
-    const { hooks } = phones(all);
-    const [a, b, c] = hooks as [(typeof hooks)[0], (typeof hooks)[0], (typeof hooks)[0]];
-    await agree(hooks);
-
-    // Carol drops off the roster (her hook stops being driven) and the rest reroll.
-    c.unmount();
-    a.rerender({ ids: ["alice", "bob"] });
-    b.rerender({ ids: ["alice", "bob"] });
-    act(() => a.result.current.rerollRound());
-    await agree([a, b]);
-
-    // Her screen comes back: same phone, same memory.
-    const woken = draw(c.room, all);
-    a.rerender({ ids: all });
-    b.rerender({ ids: all });
-    await agree([a, b, woken]);
-    expect(woken.result.current.contributors).toBe(3);
-  });
-
-  it("for a watcher who arrives after a player left", async () => {
-    const { rooms, hooks } = phones(["alice", "bob", "carol"]);
-    await agree(hooks);
-    hooks[2]!.unmount();
-
-    const room = createMockRoom({ peerId: "watcher" });
-    linkMockRooms(room, rooms[0]!);
-    const watcher = renderHook(() =>
-      useFairRng(room, "k", { peerIds: ["alice", "bob"], autoContribute: false }),
-    );
-    act(() => Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(rooms[0]!.doc), "remote"));
-    hooks[0]!.rerender({ ids: ["alice", "bob"] });
-    hooks[1]!.rerender({ ids: ["alice", "bob"] });
-    await agree([hooks[0]!, watcher]);
-    expect(watcher.result.current.contributors).toBe(3);
-  });
-
-  it("shows a watcher nothing when listed peers are split evenly", async () => {
-    const room = createMockRoom({ peerId: "watcher" });
-    for (const id of ["alice", "mallory"]) {
-      const hash = await bound(id, "s");
-      commits(room).set(id, hash);
-      reveals(room).set(id, { salt: "s", set: [[id, hash]] });
-    }
-    const { result } = renderHook(() =>
-      useFairRng(room, "k", { peerIds: ["alice", "mallory"], autoContribute: false }),
-    );
-    await settle();
-    expect(result.current.seed).toBeNull();
+    expect(draw(room, ["alice"]).result.current.seed).toBe(seed);
   });
 
   it("shows a late watcher nothing rather than a rewritten draw", async () => {
-    const { rooms, hooks } = phones(["alice", "bob", "mallory"]);
+    const ids = ["alice", "bob", "mallory"];
+    const hooks = joinOneByOne(ids);
     await agree(hooks);
     hooks[2]!.unmount();
     // After the draw Mallory swaps in a commitment and salt of her choosing.
-    const hash = await bound("mallory", "chosen");
+    const room = hooks[2]!.room;
+    const hash = await commitmentOf(ids, "mallory", "chosen");
+    const set = await digestOf(
+      ids.map((id) => (id === "mallory" ? hash : commits(room).get(slotFor(ids, id))!)),
+    );
     act(() => {
-      commits(rooms[2]!).set("mallory", hash);
-      const old = reveals(rooms[2]!).get("mallory")!;
-      reveals(rooms[2]!).set("mallory", {
-        salt: "chosen",
-        set: old.set!.map(([id, h]) => [id!, id === "mallory" ? hash : h!]),
-      });
+      commits(room).set(slotFor(ids, "mallory"), hash);
+      reveals(room).set(slotFor(ids, "mallory"), { salt: "chosen", set });
     });
 
-    const room = createMockRoom({ peerId: "late" });
-    const late = draw(room, ["alice", "bob", "mallory"]);
-    act(() => Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(rooms[0]!.doc), "remote"));
+    const late = draw(createMockRoom({ peerId: "late" }), ids);
+    connect(late.room, [hooks[0]!.room]);
     await settle();
     expect(late.result.current.seed).toBeNull();
   });
 });
 
-describe("useFairRng with a live roster", () => {
-  it("settles on one shared draw as phones join one at a time", async () => {
-    const rooms: YRoom[] = [];
-    const phones: Array<{ result: { current: ReturnType<typeof useFairRng> } }> = [];
-    const unlinks: Array<() => void> = [];
-    const join = (peerId: string) => {
-      const room = createMockRoom({ peerId, deviceId: `device-${peerId}` });
-      for (const other of rooms) unlinks.push(linkMockRooms(room, other));
-      phones.push(
-        renderHook(() => {
-          const roster = useRoster(room, { heartbeatMs: 25 });
-          return useFairRng(room, "k", { peerIds: roster.present });
-        }),
-      );
-      // The newcomer mounts on an empty doc and syncs afterwards, as on a phone.
-      act(() => {
-        for (const other of rooms) {
-          Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(other.doc), "remote");
-          Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(room.doc), "remote");
-        }
-      });
-      rooms.push(room);
-    };
-
-    for (const [i, id] of ["alice", "bob", "carol"].entries()) {
-      join(id);
-      await waitFor(() => {
-        for (const p of phones) {
-          expect(p.result.current.contributors).toBe(i + 1);
-          expect(p.result.current.ready).toBe(true);
-          expect(p.result.current.seed).toBe(phones[0]!.result.current.seed);
-        }
-      });
-    }
-
-    // At most one redraw per arrival, and none once everyone is in.
-    const epoch = epochOf(rooms[0]!);
-    expect(epoch).toBeLessThanOrEqual(2);
-    const seed = phones[0]!.result.current.seed;
-    await act(() => new Promise<void>((r) => setTimeout(r, 200)));
-    expect(rooms.map(epochOf)).toEqual([epoch, epoch, epoch]);
-    expect(phones.map((p) => p.result.current.seed)).toEqual([seed, seed, seed]);
-    unlinks.forEach((u) => u());
+describe("useFairRng: every phone ends on the same result", () => {
+  it("as phones join one at a time, without any reroll", async () => {
+    const hooks = joinOneByOne(["alice", "bob", "carol", "dave"]);
+    await agree(hooks);
+    await settle();
+    expect(rerolls(hooks[0]!.room).size).toBe(0);
   });
 
-  it("does not redraw forever when two tabs take turns in the roster", async () => {
-    const room = createMockRoom({ peerId: "alice" });
-    const { rerender } = draw(room, ["alice", "tab1"]);
-    const addCommit = async (id: string) => {
-      const epoch = epochOf(room);
-      const hash = await bound(id, "s", epoch);
-      act(() => void commits(room, epoch).set(id, hash));
-      await settle();
-    };
+  it("after a phone sleeps through a reroll and wakes", async () => {
+    const all = ["alice", "bob", "carol"];
+    const [a, b, c] = joinOneByOne(all) as [Hook, Hook, Hook];
+    await agree([a, b, c]);
+    const before = a.result.current.seed;
+
+    c.unmount();
+    for (const h of [a, b]) h.rerender({ ids: ["alice", "bob"] });
+    await agree([a, b]);
+    act(() => a.result.current.rerollRound());
+    await agree([a, b]);
+
+    // Her screen comes back: same phone, same memory.
+    const woken = draw(c.room, all);
+    for (const h of [a, b]) h.rerender({ ids: all });
+    await agree([a, b, woken]);
+    expect(a.result.current.seed).not.toBe(before);
+  });
+
+  it("for a watcher that arrives after a player left", async () => {
+    const [a, b, c] = joinOneByOne(["alice", "bob", "carol"]) as [Hook, Hook, Hook];
+    await agree([a, b, c]);
+    c.unmount();
+    for (const h of [a, b]) h.rerender({ ids: ["alice", "bob"] });
+
+    const room = createMockRoom({ peerId: "watcher" });
+    const watcher = renderHook(() =>
+      useFairRng(room, "k", { peerIds: ["alice", "bob"], autoContribute: false }),
+    );
+    connect(room, [a.room, b.room]);
+    await agree([a, Object.assign(watcher, { room }) as unknown as Hook], 2);
+  });
+
+  it("lets a phone outside a frozen list watch the room's result", async () => {
+    const a = draw(createMockRoom({ peerId: "alice" }), ["alice"]);
+    await waitFor(() => expect(a.result.current.ready).toBe(true));
+
+    // A late phone draws alone before syncing, then learns the frozen list.
+    const late = draw(createMockRoom({ peerId: "late" }), ["late"]);
+    await waitFor(() => expect(late.result.current.ready).toBe(true));
+    connect(late.room, [a.room]);
+    late.rerender({ ids: ["alice"] });
+    await agree([a, late], 1);
+  });
+
+  it("does not let deleting reroll keys inflate the count", async () => {
+    const ids = ["alice", "bob", "carol", "dave"];
+    const hooks = joinOneByOne(ids);
+    await agree(hooks);
+    act(() => hooks[0]!.result.current.rerollRound());
+    await agree(hooks);
     for (let i = 0; i < 6; i++) {
-      const tab = i % 2 ? "tab2" : "tab1";
-      rerender({ ids: ["alice", tab] });
-      await addCommit(tab);
+      act(() => void rerolls(hooks[1]!.room).delete("1"));
+      await settle();
     }
-    const epoch = epochOf(room);
-    for (let i = 0; i < 4; i++) {
-      const tab = i % 2 ? "tab2" : "tab1";
-      rerender({ ids: ["alice", tab] });
-      await addCommit(tab);
+    expect(hooks.map((h) => rerolls(h.room).size)).toEqual([1, 1, 1, 1]);
+    await agree(hooks);
+  });
+
+  it("with a live roster", async () => {
+    const rooms: YRoom[] = [];
+    const phones: Hook[] = [];
+    for (const [i, peerId] of ["alice", "bob", "carol"].entries()) {
+      const room = createMockRoom({ peerId, deviceId: `device-${peerId}` });
+      const hook = renderHook(() => {
+        const roster = useRoster(room, { heartbeatMs: 25 });
+        return useFairRng(room, "k", { peerIds: roster.present });
+      });
+      connect(room, rooms);
+      rooms.push(room);
+      phones.push(Object.assign(hook, { room }) as unknown as Hook);
+      await agree(phones, i + 1);
     }
-    expect(epochOf(room)).toBe(epoch);
+    const seed = phones[0]!.result.current.seed;
+    await act(() => new Promise<void>((r) => setTimeout(r, 200)));
+    expect(phones.map((p) => p.result.current.seed)).toEqual([seed, seed, seed]);
+    expect(rerolls(rooms[0]!).size).toBe(0);
   });
 });
 
@@ -440,12 +377,22 @@ describe("useCommitRevealHook against a hostile peer", () => {
 describe("junk written by a peer", () => {
   it("does not crash the draw", async () => {
     const room = createMockRoom({ peerId: "alice" });
-    const { result } = draw(room, ["alice"]);
+    const members = ["alice", "x"];
+    const slot = slotFor(members, "x");
     act(() => {
-      (commits(room) as Y.Map<unknown>).set("x", 1n);
-      (reveals(room) as Y.Map<unknown>).set("x", { salt: 1n, set: [[1n, 2n]] });
-      (reveals(room) as Y.Map<unknown>).set("y", { salt: "s", set: [["y", 1n]] });
+      (commits(room) as Y.Map<unknown>).set(slot, 1n);
+      (reveals(room) as Y.Map<unknown>).set(slot, { salt: 1n, set: 2n });
+      (commits(room) as Y.Map<unknown>).set("y", { nested: 1n });
     });
+    const { result } = draw(room, members);
+    await settle();
+    expect(result.current.seed).toBeNull();
+
+    const hash = await commitmentOf(members, "x", "s");
+    act(() => void commits(room).set(slot, hash));
+    await waitFor(() => expect(reveals(room).get(slotFor(members, "alice"))).toBeDefined());
+    const { set } = reveals(room).get(slotFor(members, "alice"))!;
+    act(() => void reveals(room).set(slot, { salt: "s", set }));
     await waitFor(() => expect(result.current.ready).toBe(true));
   });
 
@@ -464,11 +411,17 @@ describe("junk written by a peer", () => {
     const room = createMockRoom({ peerId: "alice" });
     const { result } = draw(room, ["alice"]);
     await waitFor(() => expect(result.current.ready).toBe(true));
-    act(() => void (rounds(room) as Y.Array<unknown>).push([Number.MAX_SAFE_INTEGER, "junk"]));
-    await waitFor(() => expect(result.current.ready).toBe(true));
+    const first = result.current.seed;
+    act(() => {
+      rerolls(room).set("junk", 1n);
+      rerolls(room).set(String(Number.MAX_SAFE_INTEGER), "huge");
+    });
+    await settle();
+    // Keys that aren't the next reroll change nothing.
+    expect(result.current.seed).toBe(first);
     const before = result.current.seed;
     act(() => result.current.rerollRound());
-    await waitFor(() => expect(result.current.ready).toBe(true));
     expect(result.current.seed).not.toBe(before);
+    await waitFor(() => expect(result.current.ready).toBe(true));
   });
 });

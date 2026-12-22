@@ -5,19 +5,17 @@
 ### Security
 
 - **BREAKING (`useFairRng` wire format and timing):** a commitment is now bound
-  to its room, key, round and peer, so a copied one no longer verifies (with the
-  old XOR seed, a copy could cancel its original). Each listed phone freezes
-  the set of commitments before revealing, and the seed is a SHA-256 over that
-  set's salts. `seed` is now null, and `shuffle` returns its input, until
-  `ready`; before, it was built from whichever reveals had landed. When listed
-  phones have frozen different sets (someone joined or woke up), everyone
-  starts a new round instead of mixing salts into a finished one. A phone that
-  is not in `peerIds` follows the set most listed peers drew from. Round
-  numbers moved to a `Y.Array` so no written value can block later rerolls.
-  All phones in a room need a build with this change.
-  Writes are still unsigned: a hostile peer can stall a round, force a redraw,
-  or edit the roster that `peerIds` comes from. Two tabs on one device, which
-  `useRoster` shows one at a time, can briefly disagree.
+  to its room, key, reroll count, player list and peer, so a copied one no
+  longer verifies (with the old XOR seed, a copy could cancel its original).
+  Each listed phone freezes the commitments before revealing, and the seed is a
+  SHA-256 over their salts. `seed` is now null, and `shuffle` returns its
+  input, until every listed peer has revealed; before, it was built from
+  whichever reveals had landed. A changed player list is a new round, and going
+  back to an earlier list brings its result back. A phone that is not in
+  `peerIds` only watches. Rerolls are stored differently, so they can't be
+  blocked by writing a huge number. All phones in a room need a build with this
+  change. Writes are still unsigned: a hostile peer can stall a round, make
+  phones disagree, force rerolls, or edit the list that `peerIds` comes from.
 - `useCommitRevealHook` lists a peer's reveal only when it matches that peer's
   own commitment; before, `entries` held whatever had been written.
   Commitments made by older builds still open.

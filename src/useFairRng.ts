@@ -23,123 +23,101 @@ export type FairRng = {
   rerollRound: () => void;
 };
 
-/** A participant set: (peerId, commitment) pairs, sorted by peerId. */
-type Pair = [string, string];
-
 /** What this client remembers about one round. Never taken from the doc. */
 type Round = {
   salt: string;
-  /** Fixed the first time every listed peer had committed. Never replaced. */
-  locked: Pair[] | null;
-  /** Result per participant set, so a later write can't undo an opened one. */
-  results: Map<string, { seed: number | null; contributors: number }>;
-};
-
-type History = {
-  /** Highest round number seen, so an older round can't be brought back. */
-  epoch: number;
-  /** Peers whose different set has already caused a redraw. */
-  conflicts: Set<string>;
-  /** Peers whose leaving has already caused a redraw. */
-  deserters: Set<string>;
+  /** Members' commitments, fixed the first time all of them had committed. */
+  locked: string[] | null;
+  seed: number | null;
+  contributors: number;
 };
 
 // Kept per doc rather than per hook instance, so remounting a component can't
-// make this client accept a different set of participants for the same round.
-const stores = new WeakMap<
-  Y.Doc,
-  { rounds: Map<string, Round>; histories: Map<string, History> }
->();
+// make this client accept different commitments for the same round.
+const memory = new WeakMap<Y.Doc, { epochs: Map<string, number>; rounds: Map<string, Round> }>();
 
 function memoryFor(doc: Y.Doc) {
-  let store = stores.get(doc);
+  let store = memory.get(doc);
   if (!store) {
-    store = { rounds: new Map(), histories: new Map() };
-    stores.set(doc, store);
+    store = { epochs: new Map(), rounds: new Map() };
+    memory.set(doc, store);
   }
   return store;
 }
 
-function historyFor(doc: Y.Doc, key: string, peerId: string): History {
-  const { histories } = memoryFor(doc);
-  const id = JSON.stringify([key, peerId]);
-  let history = histories.get(id);
-  if (!history) {
-    history = { epoch: 0, conflicts: new Set(), deserters: new Set() };
-    histories.set(id, history);
-  }
-  return history;
+/** Highest reroll count seen, so an earlier round can't be brought back. */
+function epochFor(doc: Y.Doc, key: string, count: number): number {
+  const { epochs } = memoryFor(doc);
+  const epoch = Math.max(epochs.get(key) ?? 0, count);
+  epochs.set(key, epoch);
+  return epoch;
 }
 
-function roundFor(doc: Y.Doc, key: string, epoch: number, peerId: string): Round {
+// Rerolls are the keys "1", "2", … in order. Anything else doesn't count.
+function countRerolls(counter: { has(key: string): boolean }): number {
+  let count = 0;
+  while (counter.has(String(count + 1))) count++;
+  return count;
+}
+
+function roundFor(doc: Y.Doc, id: string): Round {
   const { rounds } = memoryFor(doc);
-  const id = JSON.stringify([key, epoch, peerId]);
   let round = rounds.get(id);
   if (!round) {
-    round = { salt: randomSalt(), locked: null, results: new Map() };
+    round = { salt: randomSalt(), locked: null, seed: null, contributors: 0 };
     rounds.set(id, round);
   }
   return round;
 }
 
+// FNV-1a. Only names a member set in the doc; commitments bind the full list.
+function shortHash(text: string, basis: number): string {
+  let hash = basis;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/** The doc key holding `peerId`'s entry for the round played by `members`. */
+export function slotFor(members: readonly string[], peerId: string): string {
+  const text = JSON.stringify(members);
+  return `${shortHash(text, 0x811c9dc5)}${shortHash(text, 0x050c5d1f)}:${peerId}`;
+}
+
 // Anything read from the doc may be junk, so only strings are ever taken.
-function saltOf(reveal: unknown): string | null {
-  const salt = (reveal as { salt?: unknown } | null | undefined)?.salt;
-  return typeof salt === "string" ? salt : null;
-}
+const asString = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
-/** The set a peer says it drew from, if well formed and including that peer. */
-function setOf(reveal: unknown, peerId: string): Pair[] | null {
-  const set = (reveal as { set?: unknown } | null | undefined)?.set;
-  if (!Array.isArray(set)) return null;
-  const out: Pair[] = [];
-  for (const pair of set) {
-    if (!Array.isArray(pair)) return null;
-    const [id, hash] = pair as unknown[];
-    if (typeof id !== "string" || typeof hash !== "string") return null;
-    if (out.length > 0 && !(out[out.length - 1]![0] < id)) return null;
-    out.push([id, hash]);
-  }
-  return out.some(([id]) => id === peerId) ? out : null;
-}
+const saltOf = (reveal: unknown) => asString((reveal as { salt?: unknown } | null)?.salt);
 
-/** The set most listed peers drew from; null if nobody has, or on a tie. */
-function agreedSet(reveals: Y.Map<unknown>, members: readonly string[]): Pair[] | null {
-  const votes = new Map<string, { set: Pair[]; count: number }>();
-  for (const id of members) {
-    const set = setOf(reveals.get(id), id);
-    if (!set) continue;
-    const text = JSON.stringify(set);
-    votes.set(text, { set, count: (votes.get(text)?.count ?? 0) + 1 });
-  }
-  const [first, second] = [...votes.values()].sort((a, b) => b.count - a.count);
-  return first && first.count !== second?.count ? first.set : null;
-}
+/** Digest of the commitments a peer says it locked before revealing. */
+const setOf = (reveal: unknown) => asString((reveal as { set?: unknown } | null)?.set);
 
 /**
  * Fair RNG — commit-reveal group entropy. Powers fortune-cookie,
  * secret-mission, uno-lite deck shuffle, fair-team draws.
  *
- * 1. Each peer publishes a commitment: SHA-256 over the room, key, round,
- *    its own peerId and a secret salt. A copied commitment verifies for
- *    nobody but its owner.
- * 2. Once everyone in `peerIds` has committed, each listed phone *locks* that
- *    set of commitments, then publishes its salt together with the set. It
- *    never locks a second set for the same round.
- * 3. When every locked participant has a matching reveal, the seed is
- *    SHA-256 over all (peerId, salt) pairs. Until then `seed` is null.
+ * A round belongs to one reroll count and one exact set of `peerIds`. When the
+ * set changes, that is a different round with fresh salts; when an earlier set
+ * comes back, so does its result.
  *
- * If two listed phones locked different sets (someone joined, woke up or
- * synced late), everyone starts a new round with fresh salts. A phone that
- * isn't in `peerIds` only watches: it follows the set that most listed peers
- * drew from.
+ * 1. Each listed phone publishes a commitment: SHA-256 over the room, key,
+ *    reroll count, member list, its own peerId and a secret salt. A copied
+ *    commitment verifies for nobody but its owner.
+ * 2. Once every member has committed, a listed phone *locks* those
+ *    commitments, then publishes its salt and a digest of what it locked.
+ * 3. The seed is SHA-256 over all the salts, and only once every member's salt
+ *    matches its locked commitment and every member declares the same set.
+ *    Until then `seed` is null.
+ *
+ * A phone that isn't in `peerIds` only watches: it needs every member to
+ * declare the set it sees in the doc.
  *
  * What this does and doesn't protect. A phone in `peerIds` only shows results
- * built from a set it locked before revealing its own salt, so nobody can
- * choose or steer that result. Writes to the doc are not signed, though: a
- * hostile peer can stall a round, force a redraw (and redraw until it likes
- * the result), pose as a peer that has not written yet, or edit whatever
- * `peerIds` is built from to leave a phone out, which then only watches.
+ * built from commitments locked before it revealed its own salt, so nobody can
+ * choose that result. Writes to the doc are not signed, though: a hostile peer
+ * can stall a round or make phones disagree, try other results by rerolling or
+ * changing the roster until it likes one, pose as a peer that has not written
+ * yet, or edit whatever `peerIds` is built from to leave a phone out, which
+ * then only watches.
  *
  * Every phone in a room must run a build with this same scheme.
  *
@@ -162,137 +140,115 @@ export function useFairRng(
 
   const doc = room?.doc ?? null;
   const peerId = room?.peerId ?? "";
-  // The round number is this array's length: it can grow but can't be set to
-  // an arbitrary value that would stop further rounds.
-  const rounds = doc ? doc.getArray<number>(`${key}:rounds`) : null;
-  const history = doc ? historyFor(doc, key, peerId) : null;
-  if (history && rounds) history.epoch = Math.max(history.epoch, rounds.length);
-  const epoch = history?.epoch ?? 0;
-  const round = doc ? roundFor(doc, key, epoch, peerId) : null;
+  // One key per reroll, so no single write can jump the count, and two phones
+  // restoring or bumping it write the same keys.
+  const counter = doc ? doc.getMap<true>(`${key}:rounds`) : null;
+  const rerolls = counter ? countRerolls(counter) : 0;
+  const epoch = doc ? epochFor(doc, key, rerolls) : 0;
+  const members = [...new Set(peerIds)].sort();
+  const membersText = JSON.stringify(members);
+  // A listed phone only ever uses commitments it locked itself; others watch.
+  const playing = participate && members.includes(peerId);
+  const round = doc ? roundFor(doc, JSON.stringify([key, epoch, members, peerId])) : null;
 
   const commitsName = `${key}:${epoch}:commits`;
   const revealsName = `${key}:${epoch}:reveals`;
 
+  const countTo = (length: number) => {
+    doc?.transact(() => {
+      for (let i = 1; i <= length; i++) {
+        if (!counter!.has(String(i))) counter!.set(String(i), true);
+      }
+    });
+  };
+
   useEffect(() => {
     if (!doc) return;
-    const types = [doc.getArray(`${key}:rounds`), doc.getMap(commitsName), doc.getMap(revealsName)];
+    const maps = [`${key}:rounds`, commitsName, revealsName].map((n) => doc.getMap(n));
     const changed = () => setVersion((n) => n + 1);
-    types.forEach((t) => t.observe(changed));
+    maps.forEach((m) => m.observe(changed));
     changed(); // pick up anything written between render and subscribe
-    return () => types.forEach((t) => t.unobserve(changed));
+    return () => maps.forEach((m) => m.unobserve(changed));
   }, [doc, key, commitsName, revealsName]);
 
-  const members = [...new Set(peerIds)].sort();
-  // A listed phone only ever uses the set it locked itself; others watch.
-  const playing = participate && members.includes(peerId);
   const snapshot = doc
     ? JSON.stringify([
-        members,
-        participate,
-        rounds!.length,
-        [...doc.getMap<unknown>(commitsName).entries()].map(([id, h]) => [
-          id,
-          typeof h === "string" ? h : null,
-        ]),
-        [...doc.getMap<unknown>(revealsName).entries()].map(([id, r]) => [
-          id,
-          saltOf(r),
-          setOf(r, id),
-        ]),
+        membersText,
+        playing,
+        rerolls,
+        members.map((id) => {
+          const slot = slotFor(members, id);
+          const reveal = doc.getMap<unknown>(revealsName).get(slot);
+          return [
+            asString(doc.getMap<unknown>(commitsName).get(slot)),
+            saltOf(reveal),
+            setOf(reveal),
+          ];
+        }),
       ])
     : "";
 
   useEffect(() => {
-    if (!room || !doc || !rounds || !history || !round) return;
+    if (!room || !doc || !round) return;
     let cancelled = false;
-    const changed = () => setVersion((n) => n + 1);
     const commits = doc.getMap<unknown>(commitsName);
     const reveals = doc.getMap<unknown>(revealsName);
+    const mine = slotFor(members, peerId);
     const commitmentOf = (id: string, salt: string) =>
-      sha256Hex(JSON.stringify(["mesh-fair-rng", 2, room.roomId, key, epoch, id, salt]));
-    const growTo = (length: number) => {
-      if (rounds.length < length) rounds.push(Array<number>(length - rounds.length).fill(0));
-    };
+      sha256Hex(
+        JSON.stringify(["mesh-fair-rng", 3, room.roomId, key, epoch, members, id, salt]),
+      );
 
     const advance = async () => {
-      // Another peer removed rounds: put the count back.
-      if (participate && rounds.length < epoch) {
-        growTo(epoch);
+      // Another peer removed reroll keys: put them back.
+      if (participate && rerolls < epoch) {
+        countTo(epoch);
         return;
       }
 
-      if (participate) {
-        const mine = await commitmentOf(peerId, round.salt);
+      if (playing) {
+        const commitment = await commitmentOf(peerId, round.salt);
         if (cancelled) return;
         // Also restores our commitment if another peer overwrote it.
-        if (commits.get(peerId) !== mine) commits.set(peerId, mine);
+        if (commits.get(mine) !== commitment) commits.set(mine, commitment);
       }
 
-      if (playing && !round.locked) {
-        const hashes = members.map((id) => commits.get(id));
-        if (hashes.every((h) => typeof h === "string")) {
-          round.locked = members.map((id, i): Pair => [id, hashes[i] as string]);
-          changed();
-        }
-      }
-
-      // Safe to publish once locked: the set our result uses can't change.
-      if (participate && round.locked) {
-        const current = reveals.get(peerId);
-        const published = JSON.stringify(setOf(current, peerId));
-        if (saltOf(current) !== round.salt || published !== JSON.stringify(round.locked)) {
-          reveals.set(peerId, { salt: round.salt, set: round.locked });
-        }
-      }
-
-      const set = playing ? round.locked : agreedSet(reveals, members);
+      const current = members.map((id) => asString(commits.get(slotFor(members, id))));
+      const complete = current.length > 0 && current.every((h) => h !== null);
+      if (playing && complete) round.locked ??= current as string[];
+      const set = playing ? round.locked : complete ? (current as string[]) : null;
       if (!set) return;
-      const id = JSON.stringify(set);
-      const known = round.results.get(id);
-      const opened: Pair[] = [];
-      let seed = known?.seed ?? null;
-      if (seed === null) {
-        for (const [peer, hash] of set) {
-          const salt = saltOf(reveals.get(peer));
-          if (salt !== null && (await commitmentOf(peer, salt)) === hash) opened.push([peer, salt]);
-        }
-        if (cancelled) return;
-        if (opened.length === set.length) {
-          const digest = await sha256Hex(
-            JSON.stringify(["mesh-fair-rng-seed", 2, room.roomId, key, epoch, opened]),
-          );
-          seed = parseInt(digest.slice(0, 8), 16) / 0x100000000;
-        }
-        if (known?.seed !== seed || known?.contributors !== opened.length) {
-          round.results.set(id, { seed, contributors: opened.length });
-          changed();
+
+      const digest = await sha256Hex(JSON.stringify(set));
+      if (cancelled) return;
+      // Safe to publish once locked: the set our result uses can't change.
+      if (playing) {
+        const published = reveals.get(mine);
+        if (saltOf(published) !== round.salt || setOf(published) !== digest) {
+          reveals.set(mine, { salt: round.salt, set: digest });
         }
       }
+      if (round.seed !== null) return;
 
-      if (cancelled || !playing) return;
-      // Redraw when another listed phone locked a different set, or when a
-      // locked one left before revealing. Each peer can cause one of each, so
-      // lists that never agree can't redraw forever.
-      const conflicts = members.filter((other) => {
-        if (other === peerId || history.conflicts.has(other)) return false;
-        const theirs = setOf(reveals.get(other), other);
-        return theirs !== null && JSON.stringify(theirs) !== id;
-      });
-      const deserters =
-        seed !== null
-          ? []
-          : set
-              .map(([peer]) => peer)
-              .filter(
-                (peer) =>
-                  !members.includes(peer) &&
-                  !history.deserters.has(peer) &&
-                  !opened.some(([o]) => o === peer),
-              );
-      if (conflicts.length === 0 && deserters.length === 0) return;
-      conflicts.forEach((peer) => history.conflicts.add(peer));
-      deserters.forEach((peer) => history.deserters.add(peer));
-      growTo(epoch + 1);
+      const salts: string[] = [];
+      for (const [i, id] of members.entries()) {
+        const reveal = reveals.get(slotFor(members, id));
+        const salt = saltOf(reveal);
+        if (salt === null || setOf(reveal) !== digest) continue;
+        if ((await commitmentOf(id, salt)) === set[i]) salts.push(salt);
+      }
+      if (cancelled) return;
+      let seed: number | null = null;
+      if (salts.length === members.length) {
+        const hash = await sha256Hex(
+          JSON.stringify(["mesh-fair-rng-seed", 3, room.roomId, key, epoch, members, salts]),
+        );
+        seed = parseInt(hash.slice(0, 8), 16) / 0x100000000;
+      }
+      if (seed === null && salts.length === round.contributors) return;
+      round.seed ??= seed;
+      round.contributors = salts.length;
+      setVersion((n) => n + 1);
     };
 
     void advance();
@@ -303,15 +259,13 @@ export function useFairRng(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, peerId, commitsName, snapshot]);
 
-  const chosen = !doc ? null : playing ? round!.locked : agreedSet(doc.getMap(revealsName), members);
-  const result = chosen ? round!.results.get(JSON.stringify(chosen)) : undefined;
-  const contributors = result?.contributors ?? 0;
+  const contributors = round?.contributors ?? 0;
   const ready =
-    result !== undefined &&
-    result.seed !== null &&
-    peerIds.length > 0 &&
+    round !== null &&
+    round.seed !== null &&
+    members.length > 0 &&
     contributors >= minContributors;
-  const seed = ready ? result.seed : null;
+  const seed = ready ? round.seed : null;
 
   // Lazy seeded PRNG (mulberry32-ish) — deterministic from the seed.
   const makePrng = (seed: number) => {
@@ -344,9 +298,7 @@ export function useFairRng(
     return arr[Math.floor(rng() * arr.length)] as T;
   };
 
-  const rerollRound = () => {
-    if (rounds) rounds.push(Array<number>(Math.max(1, epoch + 1 - rounds.length)).fill(0));
-  };
+  const rerollRound = () => countTo(epoch + 1);
 
   return { seed, ready, contributors, shuffle, pick, rerollRound };
 }
