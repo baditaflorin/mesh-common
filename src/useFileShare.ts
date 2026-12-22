@@ -13,8 +13,8 @@ import type { YRoom } from "./useYRoom";
  * a plain-object Y.Map value, Yjs would JSON-serialize the whole thing.)
  *
  * The receiver reassembles a `Blob` and exposes a `download(fileId)` helper.
- * "Done" is `chunks.length === manifest.chunks`. No file-channel protocol
- * negotiation — we ride the room's CRDT pipe.
+ * "Done" means every chunk is present and they add up to `manifest.size`. No
+ * file-channel protocol negotiation — we ride the room's CRDT pipe.
  *
  *   const fs = useFileShare(room);
  *   <input type="file" onChange={(e) => e.target.files?.[0] && fs.send(e.target.files[0])} />
@@ -27,8 +27,14 @@ import type { YRoom } from "./useYRoom";
  *  - Default chunk size is 16 KB (base64 → ~22 KB on the wire). Tune via
  *    `chunkBytes` if you have lots of small peers and want flushiness.
  *  - Caller-side back-pressure: we await Yjs transactions but don't throttle
- *    transmission; for files >5 MB the UI may jank. Use `signWith` if you
- *    care about integrity.
+ *    transmission; for files >5 MB the UI may jank.
+ *  - Manifests come from other peers. Ones that are malformed or claim more
+ *    than `maxBytes` are not listed. Entries are not signed, so any peer can
+ *    replace or remove any file.
+ *  - `blobOf` types the Blob as `application/octet-stream` unless the declared
+ *    type is a raster image, audio, video, plain text or PDF, because a blob
+ *    URL runs HTML or SVG on your app's origin. `manifest.mimeType` is the
+ *    sender's claim; don't build a Blob from it without checking it.
  */
 
 export type FileManifest = {
@@ -71,7 +77,7 @@ export type FileShareOptions = {
   mapName?: string;
   /** Bytes per chunk before base64. Default 16 * 1024 = 16384. */
   chunkBytes?: number;
-  /** Maximum file size in bytes. Default 5 MB. */
+  /** Maximum file size in bytes, for sending and receiving. Default 5 MB. */
   maxBytes?: number;
   /**
    * Yield to the browser after this many CRDT chunk writes. Default: 8.
@@ -80,8 +86,55 @@ export type FileShareOptions = {
   yieldEveryChunks?: number;
 };
 
+const PROGRESS_MS = 100;
+
 function names(prefix: string): { manifests: string; chunks: string } {
   return { manifests: `${prefix}:manifests`, chunks: `${prefix}:chunks` };
+}
+
+/** Smallest average chunk we accept, which bounds how many a file can claim. */
+const MIN_CHUNK_BYTES = 256;
+
+const maxChunksFor = (maxBytes: number) => Math.ceil(maxBytes / MIN_CHUNK_BYTES) + 1;
+
+/** Types a browser displays without running script on the page's origin. */
+const SAFE_BLOB_TYPE =
+  /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|heic|heif)|(?:audio|video)\/[\w.+-]+|text\/plain|application\/pdf)$/;
+
+function safeBlobType(mimeType: string): string {
+  // Parameters are dropped: a comma in them can change the type a browser reads.
+  const base = mimeType.split(";")[0]!.trim().toLowerCase();
+  return SAFE_BLOB_TYPE.test(base) ? base : "application/octet-stream";
+}
+
+/** The manifest another peer wrote, or null if we won't handle it. */
+function readManifest(value: unknown, maxBytes: number): FileManifest | null {
+  if (!value || typeof value !== "object") return null;
+  const m = value as Partial<FileManifest>;
+  if (typeof m.name !== "string" || typeof m.mimeType !== "string") return null;
+  if (typeof m.by !== "string" || !Number.isFinite(m.at)) return null;
+  if (m.deviceId !== undefined && typeof m.deviceId !== "string") return null;
+  const { size, chunks } = m;
+  if (typeof size !== "number" || !Number.isInteger(size)) return null;
+  if (size < 0 || size > maxBytes) return null;
+  if (typeof chunks !== "number" || !Number.isInteger(chunks)) return null;
+  if (chunks < 1 || chunks > Math.min(maxChunksFor(maxBytes), Math.max(1, size))) return null;
+  return m as FileManifest;
+}
+
+/** Exact decoded size of a base64 chunk, or NaN if it isn't one. */
+function decodedLength(chunk: unknown): number {
+  if (typeof chunk !== "string" || chunk.length % 4 !== 0) return NaN;
+  const padding = chunk.endsWith("==") ? 2 : chunk.endsWith("=") ? 1 : 0;
+  return (chunk.length / 4) * 3 - padding;
+}
+
+const sumLengths = (chunks: readonly unknown[]) =>
+  chunks.reduce<number>((total, chunk) => total + decodedLength(chunk), 0);
+
+function safeFileName(name: string): string {
+  // Path separators, control characters and bidi overrides.
+  return name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069/\\]/g, "_").slice(0, 255);
 }
 
 function newId(): string {
@@ -128,37 +181,81 @@ export function useFileShare(
     const manifests = room.doc.getMap<FileManifest>(mName);
     const chunksMap = room.doc.getMap<Y.Array<string>>(cName);
 
-    const recompute = () => {
+    // Running byte count per file, so a new chunk doesn't re-read the others.
+    const totals = new WeakMap<Y.Array<string>, { count: number; bytes: number }>();
+    const totalOf = (arr: Y.Array<string>) => {
+      let total = totals.get(arr);
+      if (!total) {
+        total = { count: arr.length, bytes: sumLengths(arr.toArray()) };
+        totals.set(arr, total);
+      }
+      return total;
+    };
+
+    const collect = () => {
       const out: SharedFile[] = [];
-      for (const [id, manifest] of manifests.entries()) {
-        if (!manifest || typeof manifest !== "object") continue;
+      for (const [id, value] of manifests.entries()) {
+        const manifest = readManifest(value, maxBytes);
+        if (!manifest) continue;
         const arr = chunksMap.get(id);
-        const have = arr instanceof Y.Array ? arr.length : 0;
-        const received =
-          arr instanceof Y.Array
-            ? arr
-                .toArray()
-                .reduce((acc, c) => acc + Math.floor((c.length * 3) / 4), 0)
-            : 0;
+        const total = arr instanceof Y.Array ? totalOf(arr) : { count: 0, bytes: 0 };
+        // Drop files whose chunks are junk or exceed what the manifest claims.
+        if (!(total.bytes <= manifest.size)) continue;
         out.push({
           id,
           manifest,
-          received,
-          complete: have === manifest.chunks,
+          received: total.bytes,
+          complete: total.count === manifest.chunks && total.bytes === manifest.size,
         });
       }
-      out.sort((a, b) => a.manifest.at - b.manifest.at);
-      setFiles(out);
+      return out.sort((a, b) => a.manifest.at - b.manifest.at);
     };
 
-    recompute();
-    manifests.observeDeep(recompute);
-    chunksMap.observeDeep(recompute);
-    return () => {
-      manifests.unobserveDeep(recompute);
-      chunksMap.unobserveDeep(recompute);
+    // Files appearing, finishing or going away render at once; progress
+    // alone renders at most every PROGRESS_MS.
+    let shown = "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const show = (out: SharedFile[]) => {
+      clearTimeout(timer);
+      timer = undefined;
+      shown = JSON.stringify(out.map((f) => [f.id, f.complete, f.manifest]));
+      setFiles(out);
     };
-  }, [room, mapName]);
+    const update = () => {
+      const out = collect();
+      if (JSON.stringify(out.map((f) => [f.id, f.complete, f.manifest])) !== shown) show(out);
+      else timer ??= setTimeout(() => show(collect()), PROGRESS_MS);
+    };
+
+    const onChunks = (events: Array<Y.YEvent<any>>) => {
+      for (const event of events) {
+        if (!(event.target instanceof Y.Array)) continue;
+        const total = totals.get(event.target);
+        if (!total) continue;
+        const delta = event.changes.delta;
+        const retain = delta[0]?.retain;
+        const rest = retain === undefined ? delta : delta.slice(1);
+        const added = rest.length === 1 ? rest[0]!.insert : undefined;
+        // Only a plain append can be added on; anything else is recounted.
+        if ((retain ?? 0) === total.count && Array.isArray(added)) {
+          total.count += added.length;
+          total.bytes += sumLengths(added);
+        } else {
+          totals.delete(event.target);
+        }
+      }
+      update();
+    };
+
+    show(collect());
+    manifests.observeDeep(update);
+    chunksMap.observeDeep(onChunks);
+    return () => {
+      clearTimeout(timer);
+      manifests.unobserveDeep(update);
+      chunksMap.unobserveDeep(onChunks);
+    };
+  }, [room, mapName, maxBytes]);
 
   const send = useCallback<FileShareApi["send"]>(
     async (blob, sendOpts) => {
@@ -172,6 +269,8 @@ export function useFileShare(
         sendOpts?.name ?? (blob instanceof File ? blob.name : "file");
       const buf = new Uint8Array(await blob.arrayBuffer());
       const total = Math.ceil(buf.length / chunkBytes) || 1;
+      if (total > maxChunksFor(maxBytes))
+        throw new Error(`useFileShare: chunkBytes ${chunkBytes} is too small for this file`);
 
       const { manifests: mName, chunks: cName } = names(mapName);
       const manifests = room.doc.getMap<FileManifest>(mName);
@@ -217,13 +316,21 @@ export function useFileShare(
     async (fileId) => {
       if (!room) return null;
       const { manifests: mName, chunks: cName } = names(mapName);
-      const manifest = room.doc.getMap<FileManifest>(mName).get(fileId);
+      const manifest = readManifest(room.doc.getMap(mName).get(fileId), maxBytes);
       const arr = room.doc.getMap<Y.Array<string>>(cName).get(fileId);
       if (!manifest || !(arr instanceof Y.Array)) return null;
       if (arr.length !== manifest.chunks) return null;
+      const chunks = arr.toArray();
+      // Checked before decoding, so an oversized file costs no memory.
+      if (sumLengths(chunks) !== manifest.size) return null;
       const parts: BlobPart[] = [];
-      for (const b64 of arr.toArray()) {
-        const bytes = base64ToBytes(b64);
+      for (const b64 of chunks) {
+        let bytes: Uint8Array;
+        try {
+          bytes = base64ToBytes(b64);
+        } catch {
+          return null;
+        }
         // Copy into a fresh ArrayBuffer so the TS lib's strict BlobPart type matches.
         const ab = bytes.buffer.slice(
           bytes.byteOffset,
@@ -231,17 +338,17 @@ export function useFileShare(
         );
         parts.push(new Uint8Array(ab as ArrayBuffer));
       }
-      return new Blob(parts, { type: manifest.mimeType });
+      return new Blob(parts, { type: safeBlobType(manifest.mimeType) });
     },
-    [room, mapName],
+    [room, mapName, maxBytes],
   );
 
   const download = useCallback<FileShareApi["download"]>(
     async (fileId) => {
       const blob = await blobOf(fileId);
       if (!blob || typeof document === "undefined") return;
-      const file = files.find((f) => f.id === fileId);
-      const name = file?.manifest.name ?? fileId;
+      const manifests = room!.doc.getMap<FileManifest>(names(mapName).manifests);
+      const name = safeFileName(manifests.get(fileId)!.name) || fileId;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -252,7 +359,7 @@ export function useFileShare(
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 5_000);
     },
-    [blobOf, files],
+    [blobOf, room, mapName],
   );
 
   const remove = useCallback<FileShareApi["remove"]>(

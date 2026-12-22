@@ -20,7 +20,7 @@ export type Pairing = {
 
 /**
  * Deterministic auto-pairing for 1v1 rounds. Each round, peers are shuffled
- * via `useFairRng` (commit-reveal randomness no peer can game) and paired
+ * via `useFairRng` (commit-reveal randomness, see its notes on limits) and paired
  * up. Powers rps-arena, blind-date, two-truths-one-lie.
  *
  *   const p = usePairing(room, clock, { roundMs: 60_000 });

@@ -34,8 +34,11 @@ export async function verifyReveal(commitment: string, reveal: Reveal): Promise<
 }
 
 /**
- * Fair group RNG: XOR every peer's revealed salt into a 32-byte seed.
- * Returns a number in [0, 1) that every peer computes identically.
+ * XOR every peer's revealed salt into a 32-byte seed. Returns a number in
+ * [0, 1) that every peer computes identically.
+ *
+ * Two equal salts cancel each other, and nothing here checks who committed
+ * what or when. For a draw between peers who may cheat, use `useFairRng`.
  */
 export function combineSalts(salts: string[]): number {
   const out = new Uint8Array(32);

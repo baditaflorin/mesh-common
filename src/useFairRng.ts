@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
+import type * as Y from "yjs";
 import type { YRoom } from "./useYRoom";
-import { useCommitRevealHook } from "./useCommitRevealHook";
-import { combineSalts, randomSalt, verifyReveal } from "./commitReveal";
+import { randomSalt, sha256Hex } from "./commitReveal";
+import { ROSTER_KEY } from "./useRoster";
 
 export type FairRng = {
-  /** Combined-salts seed in [0, 1), derived only from verified reveals. Null until at least one lands. */
+  /** Seed in [0, 1) shared by everyone in the draw. Null until `ready`. */
   seed: number | null;
-  /** True iff every peer in `peerIds` has a verified reveal this round, and at least `minContributors` do. */
+  /** True iff every participant locked into this round has a verified reveal, and there are at least `minContributors`. */
   ready: boolean;
-  /** How many peers have a verified reveal this round. */
+  /** How many of this round's participants have a verified reveal. */
   contributors: number;
-  /** Deterministic Fisher-Yates shuffle. Pure — same input + seed = same output. */
+  /** Deterministic Fisher-Yates shuffle. Pure — same input + seed = same output. Returns a copy of the input until `ready`. */
   shuffle: <T>(arr: readonly T[]) => T[];
-  /** Pick one item deterministically. */
+  /** Pick one item deterministically. Null until `ready`. */
   pick: <T>(arr: readonly T[]) => T | null;
   /**
    * Start a fresh round for the whole room: bumps the round epoch, which
@@ -23,23 +24,109 @@ export type FairRng = {
   rerollRound: () => void;
 };
 
+/** What this client remembers about one round. Never taken from the doc. */
+type Round = {
+  salt: string;
+  /** peerId → commitment, frozen the first time every listed peer had committed. */
+  locked: ReadonlyMap<string, string> | null;
+  seed: number | null;
+  contributors: number;
+};
+
+type History = {
+  /** Highest round number seen, so an older round can't be brought back. */
+  epoch: number;
+  /** Peers that have been locked into, or caused, a round. */
+  seen: Set<string>;
+  /** Peers whose leaving has already caused a redraw. */
+  deserters: Set<string>;
+};
+
+// Kept per doc rather than per hook instance, so remounting a component can't
+// make this client accept a different set of participants for the same round.
+const stores = new WeakMap<
+  Y.Doc,
+  { rounds: Map<string, Round>; histories: Map<string, History> }
+>();
+
+function memoryFor(doc: Y.Doc) {
+  let store = stores.get(doc);
+  if (!store) {
+    store = { rounds: new Map(), histories: new Map() };
+    stores.set(doc, store);
+  }
+  return store;
+}
+
+function historyFor(doc: Y.Doc, key: string, peerId: string): History {
+  const { histories } = memoryFor(doc);
+  const id = JSON.stringify([key, peerId]);
+  let history = histories.get(id);
+  if (!history) {
+    history = { epoch: 0, seen: new Set(), deserters: new Set() };
+    histories.set(id, history);
+  }
+  return history;
+}
+
+function roundFor(doc: Y.Doc, key: string, epoch: number, peerId: string): Round {
+  const { rounds } = memoryFor(doc);
+  const id = JSON.stringify([key, epoch, peerId]);
+  let round = rounds.get(id);
+  if (!round) {
+    round = { salt: randomSalt(), locked: null, seed: null, contributors: 0 };
+    rounds.set(id, round);
+  }
+  return round;
+}
+
+function readEpoch(map: Y.Map<unknown>): number {
+  const value = map.get("epoch");
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
 /**
- * Fair RNG — commit-reveal group entropy. Each peer first publishes
- * `sha256(salt|peerId-scoped-nonce)` (a commitment), and only once every
- * peer in `peerIds` has committed does it reveal its raw salt. Reveals that
- * don't match their earlier commitment are dropped. `combineSalts()` then
- * XORs the verified salts into a single seed everyone agrees on. Powers
- * fortune-cookie, secret-mission, uno-lite deck shuffle, fair-team draws.
+ * True when the room keeps a roster and this peer's own heartbeat is gone from
+ * it, so a `peerIds` without us can't be trusted yet.
+ */
+function missingFromRoster(doc: Y.Doc, peerId: string): boolean {
+  const roster = doc.getMap<unknown>(ROSTER_KEY);
+  const beat = roster.get(peerId);
+  return roster.size > 0 && !(typeof beat === "number" && Date.now() - beat < 60_000);
+}
+
+function saltOf(reveal: unknown): string | null {
+  const salt = (reveal as { salt?: unknown } | null | undefined)?.salt;
+  return typeof salt === "string" ? salt : null;
+}
+
+/**
+ * Fair RNG — commit-reveal group entropy. Powers fortune-cookie,
+ * secret-mission, uno-lite deck shuffle, fair-team draws.
  *
- * The commit-then-reveal ordering is the whole point: a peer must lock in
- * its salt *before* it can see anyone else's, so nobody can pick a salt that
- * steers the combined seed, and nobody can stall past their own commitment
- * to preview the result before deciding whether to reveal. `rerollRound()`
- * preserves that guarantee by resetting the whole room to a new blind round
- * rather than letting one peer swap out just their own contribution.
+ * 1. Each peer publishes a commitment: SHA-256 over the room, key, round,
+ *    its own peerId and a secret salt. A copied commitment verifies for
+ *    nobody but its owner.
+ * 2. Once everyone in `peerIds` has committed, each client *locks* that set of
+ *    commitments and only then reveals its salt. Later writes to the doc,
+ *    including overwritten entries and extra peers, cannot change the locked
+ *    set.
+ * 3. When every locked participant has a matching reveal, the seed is
+ *    SHA-256 over all (peerId, salt) pairs. Until then `seed` is null.
  *
- * `peerIds` should be the room's live roster (e.g. `useRoster().present`) —
- * it's the quorum `useFairRng` waits on before it will let anyone reveal.
+ * A peer in `peerIds` that shows up after the lock starts a new round, so it
+ * contributes entropy without being able to choose it after seeing everyone
+ * else's. A peer that isn't in `peerIds` only watches.
+ *
+ * What this does and doesn't protect. If your phone is in `peerIds` when the
+ * round locks, nobody can choose or steer that round's result. Writes to the
+ * doc are not signed, though, so a hostile peer can still stall a round, force
+ * a redraw (and redraw until it likes the result), pose as a peer that has not
+ * written yet, or edit whatever `peerIds` is built from to leave a phone out.
+ *
+ * Every phone in a room must run a build with this same scheme.
+ *
+ * `peerIds` should be the room's live roster (e.g. `useRoster().present`).
  */
 export function useFairRng(
   room: YRoom | null,
@@ -53,86 +140,147 @@ export function useFairRng(
 ): FairRng {
   const { peerIds } = opts;
   const minContributors = opts.minContributors ?? 1;
-  const autoContribute = opts.autoContribute !== false;
-  const [, rerender] = useState(0);
+  const participate = opts.autoContribute !== false;
+  const [, setVersion] = useState(0);
+
+  const doc = room?.doc ?? null;
+  const peerId = room?.peerId ?? "";
+  const epochMap = doc ? doc.getMap<unknown>(`${key}:round`) : null;
+  const history = doc ? historyFor(doc, key, peerId) : null;
+  if (history && epochMap) history.epoch = Math.max(history.epoch, readEpoch(epochMap));
+  const epoch = history?.epoch ?? 0;
+  const round = doc ? roundFor(doc, key, epoch, peerId) : null;
+
+  const commitsName = `${key}:${epoch}:commits`;
+  const revealsName = `${key}:${epoch}:reveals`;
 
   useEffect(() => {
-    if (!room) return;
-    const m = room.doc.getMap<number>(`${key}:round`);
-    const cb = () => rerender((n) => n + 1);
-    m.observe(cb);
-    return () => m.unobserve(cb);
-  }, [room, key]);
+    if (!doc) return;
+    const maps = [`${key}:round`, commitsName, revealsName].map((n) => doc.getMap(n));
+    const changed = () => setVersion((n) => n + 1);
+    maps.forEach((m) => m.observe(changed));
+    changed(); // pick up anything written between render and subscribe
+    return () => maps.forEach((m) => m.unobserve(changed));
+  }, [doc, key, commitsName, revealsName]);
 
-  const roundMap = room ? room.doc.getMap<number>(`${key}:round`) : null;
-  const epoch = roundMap?.get("epoch") ?? 0;
-  const roundKey = `${key}:${epoch}`;
+  const members = [...new Set(peerIds)].sort();
+  const included = members.includes(peerId);
+  const hidden = doc !== null && participate && !included && missingFromRoster(doc, peerId);
+  const snapshot = doc
+    ? JSON.stringify([
+        members,
+        participate,
+        hidden,
+        readEpoch(epochMap!),
+        [...doc.getMap(commitsName).entries()],
+        [...doc.getMap(revealsName).entries()].map(([id, r]) => [id, saltOf(r)]),
+      ])
+    : "";
 
-  const cr = useCommitRevealHook<string>(room, "fair-rng", roundKey);
-
-  // Auto-commit a fresh random salt for this round.
   useEffect(() => {
-    if (!room || !autoContribute) return;
-    if (cr.status !== "idle") return;
-    void cr.commit(randomSalt());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, autoContribute, roundKey, cr.status]);
-
-  const allCommitted =
-    peerIds.length > 0 && peerIds.every((id) => Boolean(cr.entries[id]?.hash));
-
-  // Reveal only once every currently-known peer has committed — this is the
-  // quorum gate that stops a peer from watching others' salts land before
-  // deciding whether (or how) to contribute its own.
-  useEffect(() => {
-    if (!room || !autoContribute) return;
-    if (cr.status !== "committed") return;
-    if (!allCommitted) return;
-    void cr.reveal();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, autoContribute, cr.status, allCommitted]);
-
-  // Verify every peer's reveal against their earlier commitment before it's
-  // allowed to influence the seed; a mismatched reveal is dropped rather
-  // than combined. Depends on a stable snapshot key (not `cr.entries`
-  // itself, which is a new object every render) so this only re-runs when
-  // the underlying commit/reveal content actually changes.
-  const entriesSnapshot = JSON.stringify(
-    Object.entries(cr.entries).map(([id, e]) => [
-      id,
-      e.hash ?? null,
-      e.reveal?.salt ?? null,
-      e.reveal?.payload ?? null,
-    ]),
-  );
-  const [verified, setVerified] = useState<Record<string, string>>({});
-  useEffect(() => {
+    if (!room || !doc || !epochMap || !history || !round) return;
     let cancelled = false;
-    const pending = Object.entries(cr.entries).filter(([, e]) => e.hash && e.reveal);
-    void (async () => {
-      const next: Record<string, string> = {};
-      for (const [id, e] of pending) {
-        const ok = await verifyReveal(e.hash!, {
-          salt: e.reveal!.salt,
-          payload: JSON.stringify(e.reveal!.payload),
-        });
-        if (ok) next[id] = e.reveal!.payload;
+    const changed = () => setVersion((n) => n + 1);
+    const commits = doc.getMap<unknown>(commitsName);
+    const reveals = doc.getMap<unknown>(revealsName);
+    const commitmentOf = (id: string, salt: string) =>
+      sha256Hex(JSON.stringify(["mesh-fair-rng", 2, room.roomId, key, epoch, id, salt]));
+
+    const advance = async () => {
+      // Someone wrote an older round number: put the current one back.
+      if (participate && readEpoch(epochMap) < epoch) {
+        epochMap.set("epoch", epoch);
+        return;
       }
-      if (!cancelled) setVerified(next);
-    })();
+
+      if (participate) {
+        const mine = await commitmentOf(peerId, round.salt);
+        if (cancelled) return;
+        // Also restores our commitment if another peer overwrote it.
+        if (commits.get(peerId) !== mine) commits.set(peerId, mine);
+      }
+
+      // A lock of just ourselves, taken before we had synced, on a list we turn
+      // out not to be in: drop it and watch the room's round instead.
+      const solo = round.locked?.size === 1 && round.locked.has(peerId);
+      if (solo && !included && !hidden && members.length > 0) {
+        round.locked = null;
+        round.seed = null;
+        round.contributors = 0;
+        changed();
+      }
+      if (!round.locked && !hidden && members.length > 0) {
+        const hashes = members.map((id) => commits.get(id));
+        if (hashes.every((h) => typeof h === "string")) {
+          round.locked = new Map(members.map((id, i) => [id, hashes[i] as string]));
+          members.forEach((id) => history.seen.add(id));
+        }
+      }
+      const locked = round.locked;
+      if (!locked) return;
+
+      // Safe to publish: the set our seed is built from can no longer change.
+      if (participate && saltOf(reveals.get(peerId)) !== round.salt) {
+        reveals.set(peerId, { salt: round.salt });
+      }
+
+      const opened: Array<[string, string]> = [];
+      if (round.seed === null) {
+        for (const [id, hash] of locked) {
+          const salt = saltOf(reveals.get(id));
+          if (salt !== null && (await commitmentOf(id, salt)) === hash) opened.push([id, salt]);
+        }
+        if (cancelled) return;
+        if (opened.length === locked.size) {
+          const digest = await sha256Hex(
+            JSON.stringify(["mesh-fair-rng-seed", 2, room.roomId, key, epoch, opened]),
+          );
+          round.seed = parseInt(digest.slice(0, 8), 16) / 0x100000000;
+          round.contributors = opened.length;
+          changed();
+        } else if (round.contributors !== opened.length) {
+          round.contributors = opened.length;
+          changed();
+        }
+      }
+
+      if (cancelled || !participate || !included) return;
+      // Redraw when a new participant has committed, or when a locked one left
+      // before revealing and would block the round. Each peer can cause one of
+      // each, so a flapping roster can't redraw forever.
+      const newcomers = members.filter(
+        (id) => !locked.has(id) && !history.seen.has(id) && typeof commits.get(id) === "string",
+      );
+      const deserters =
+        round.seed !== null
+          ? []
+          : [...locked.keys()].filter(
+              (id) =>
+                !members.includes(id) &&
+                !history.deserters.has(id) &&
+                !opened.some(([o]) => o === id),
+            );
+      if (newcomers.length === 0 && deserters.length === 0) return;
+      newcomers.forEach((id) => history.seen.add(id));
+      deserters.forEach((id) => history.deserters.add(id));
+      if (readEpoch(epochMap) <= epoch) epochMap.set("epoch", epoch + 1);
+    };
+
+    void advance();
     return () => {
       cancelled = true;
     };
+    // `snapshot` covers everything read from the doc and `peerIds`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entriesSnapshot]);
+  }, [doc, peerId, commitsName, snapshot]);
 
-  const salts = peerIds.filter((id) => id in verified).map((id) => verified[id]!);
-  const contributors = salts.length;
+  const contributors = round?.contributors ?? 0;
   const ready =
+    round !== null &&
+    round.seed !== null &&
     peerIds.length > 0 &&
-    peerIds.every((id) => id in verified) &&
     contributors >= minContributors;
-  const seed = contributors > 0 ? combineSalts(salts) : null;
+  const seed = ready ? round.seed : null;
 
   // Lazy seeded PRNG (mulberry32-ish) — deterministic from the seed.
   const makePrng = (seed: number) => {
@@ -166,10 +314,7 @@ export function useFairRng(
   };
 
   const rerollRound = () => {
-    if (!room) return;
-    const m = room.doc.getMap<number>(`${key}:round`);
-    const cur = (m.get("epoch") as number | undefined) ?? 0;
-    m.set("epoch", cur + 1);
+    epochMap?.set("epoch", epoch + 1);
   };
 
   return { seed, ready, contributors, shuffle, pick, rerollRound };
