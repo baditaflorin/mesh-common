@@ -99,7 +99,7 @@ const maxChunksFor = (maxBytes: number) => Math.ceil(maxBytes / MIN_CHUNK_BYTES)
 
 /** Types a browser displays without running script on the page's origin. */
 const SAFE_BLOB_TYPE =
-  /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|heic|heif)|(?:audio|video)\/[\w.+-]+|text\/plain|application\/pdf)$/;
+  /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|heic|heif)|(?:audio|video)\/[\w.-]+|text\/plain|application\/pdf)$/;
 
 function safeBlobType(mimeType: string): string {
   // Parameters are dropped: a comma in them can change the type a browser reads.
@@ -119,7 +119,9 @@ function readManifest(value: unknown, maxBytes: number): FileManifest | null {
   if (size < 0 || size > maxBytes) return null;
   if (typeof chunks !== "number" || !Number.isInteger(chunks)) return null;
   if (chunks < 1 || chunks > Math.min(maxChunksFor(maxBytes), Math.max(1, size))) return null;
-  return m as FileManifest;
+  // A copy of the checked fields only; extra ones may hold anything.
+  const { name, mimeType, by, at, deviceId } = m as FileManifest;
+  return { name, mimeType, size, chunks, by, at, deviceId };
 }
 
 /** Exact decoded size of a base64 chunk, or NaN if it isn't one. */
@@ -348,7 +350,7 @@ export function useFileShare(
       const blob = await blobOf(fileId);
       if (!blob || typeof document === "undefined") return;
       const manifests = room!.doc.getMap<FileManifest>(names(mapName).manifests);
-      const name = safeFileName(manifests.get(fileId)!.name) || fileId;
+      const name = safeFileName(readManifest(manifests.get(fileId), maxBytes)?.name ?? "") || fileId;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -359,7 +361,7 @@ export function useFileShare(
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 5_000);
     },
-    [blobOf, room, mapName],
+    [blobOf, room, mapName, maxBytes],
   );
 
   const remove = useCallback<FileShareApi["remove"]>(

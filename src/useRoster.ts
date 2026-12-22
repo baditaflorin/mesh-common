@@ -14,7 +14,7 @@ export type RosterState = {
   isPresent: (peerId: string) => boolean;
 };
 
-export const ROSTER_KEY = "__mesh_roster";
+const ROSTER_KEY = "__mesh_roster";
 const ROSTER_DEVICE_KEY = "__mesh_roster_device";
 
 /**

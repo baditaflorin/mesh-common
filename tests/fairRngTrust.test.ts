@@ -18,13 +18,23 @@ const bound = (id: string, salt: string, epoch = 0) =>
 
 const commits = (room: YRoom, epoch = 0) => room.doc.getMap<string>(`k:${epoch}:commits`);
 const reveals = (room: YRoom, epoch = 0) =>
-  room.doc.getMap<{ salt: string }>(`k:${epoch}:reveals`);
-const epochOf = (room: YRoom) => room.doc.getMap<number>("k:round").get("epoch") ?? 0;
+  room.doc.getMap<{ salt: string; set?: string[][] }>(`k:${epoch}:reveals`);
+const rounds = (room: YRoom) => room.doc.getArray<number>("k:rounds");
+const epochOf = (room: YRoom) => rounds(room).length;
+
+/** The seed everyone would derive from these (peerId, salt) pairs. */
+const seedOf = async (pairs: string[][], epoch = 0) => {
+  const digest = await sha256Hex(
+    JSON.stringify(["mesh-fair-rng-seed", 2, "mock-room", "k", epoch, pairs]),
+  );
+  return parseInt(digest.slice(0, 8), 16) / 0x100000000;
+};
 
 function draw(room: YRoom, peerIds: string[]) {
-  return renderHook(({ ids }) => useFairRng(room, "k", { peerIds: ids }), {
+  const hook = renderHook(({ ids }) => useFairRng(room, "k", { peerIds: ids }), {
     initialProps: { ids: peerIds },
   });
+  return Object.assign(hook, { room });
 }
 
 describe("useFairRng against a hostile peer", () => {
@@ -117,13 +127,20 @@ describe("useFairRng against a hostile peer", () => {
     const room = createMockRoom({ peerId: "alice" });
     const { result, rerender } = draw(room, ["alice"]);
     await waitFor(() => expect(result.current.ready).toBe(true));
+    const seed = result.current.seed;
     const ground = await bound("mallory", "ground");
     act(() => {
       commits(room).set("mallory", ground);
       reveals(room).set("mallory", { salt: "ground" });
     });
     rerender({ ids: ["alice", "mallory"] });
-    // The ground salt stays in round 0; the new round needs a new commitment.
+    await settle();
+    expect(result.current.seed).toBe(seed);
+
+    // Claiming a set of its own forces a new round, with new commitments.
+    act(() => {
+      reveals(room).set("mallory", { salt: "ground", set: [["mallory", ground]] });
+    });
     await waitFor(() => expect(epochOf(room)).toBe(1));
     expect(result.current.seed).toBeNull();
   });
@@ -139,32 +156,35 @@ describe("useFairRng against a hostile peer", () => {
     expect(epochOf(room)).toBe(1);
   });
 
-  it("does not lock a set while its own heartbeat has been removed", async () => {
+  it("cannot be handed a chosen draw by being left out and put back", async () => {
     const room = createMockRoom({ peerId: "alice" });
-    const roster = room.doc.getMap<number>("__mesh_roster");
-    roster.set("alice", Date.now());
     const { result, rerender } = draw(room, ["alice"]);
     await waitFor(() => expect(result.current.ready).toBe(true));
+    const aliceHash = commits(room).get("alice")!;
+    const aliceSalt = reveals(room).get("alice")!.salt;
 
-    // One write: drop alice from the roster and hand her a finished round 1.
-    const hash = await bound("mallory", "ground", 1);
+    // Alice's salt is public. Mallory picks hers knowing it, then lists both.
+    const hash = await bound("mallory", "chosen");
+    const forged = await seedOf([
+      ["alice", aliceSalt],
+      ["mallory", "chosen"],
+    ]);
+    rerender({ ids: ["mallory"] });
     act(() => {
-      room.doc.transact(() => {
-        roster.delete("alice");
-        roster.set("mallory", Date.now());
-        commits(room, 1).set("mallory", hash);
-        reveals(room, 1).set("mallory", { salt: "ground" });
-        room.doc.getMap<number>("k:round").set("epoch", 1);
+      commits(room).set("mallory", hash);
+      reveals(room).set("mallory", {
+        salt: "chosen",
+        set: [
+          ["alice", aliceHash],
+          ["mallory", hash],
+        ],
       });
     });
-    rerender({ ids: ["mallory"] });
     await settle();
-    expect(result.current.seed).toBeNull();
-
-    // Her next heartbeat puts her back, and her own salt is in the draw.
-    act(() => void roster.set("alice", Date.now()));
     rerender({ ids: ["alice", "mallory"] });
-    await waitFor(() => expect(result.current.contributors).toBe(2));
+    await settle();
+    expect(result.current.seed).not.toBe(forged);
+    expect(epochOf(room)).toBe(1);
   });
 
   it("lets a phone outside the list watch the room's result", async () => {
@@ -193,7 +213,7 @@ describe("useFairRng against a hostile peer", () => {
     const second = result.current.seed;
     expect(second).not.toBe(first);
 
-    act(() => void room.doc.getMap<number>("k:round").set("epoch", 0));
+    act(() => rounds(room).delete(0, rounds(room).length));
     await waitFor(() => expect(epochOf(room)).toBe(1));
     expect(result.current.seed).toBe(second);
   });
@@ -206,6 +226,95 @@ describe("useFairRng against a hostile peer", () => {
     first.unmount();
     const second = draw(room, ["alice"]);
     expect(second.result.current.seed).toBe(seed);
+  });
+});
+
+describe("useFairRng: every phone ends on the same result", () => {
+  function phones(ids: string[]) {
+    const rooms = ids.map((peerId) => createMockRoom({ peerId }));
+    for (const [i, a] of rooms.entries()) for (const b of rooms.slice(i + 1)) linkMockRooms(a, b);
+    return { rooms, hooks: rooms.map((room) => draw(room, ids)) };
+  }
+  const agree = (hooks: Array<{ result: { current: ReturnType<typeof useFairRng> } }>) =>
+    waitFor(() => {
+      for (const h of hooks) {
+        expect(h.result.current.ready).toBe(true);
+        expect(h.result.current.seed).toBe(hooks[0]!.result.current.seed);
+      }
+    });
+
+  it("after one phone sleeps through a reroll and wakes", async () => {
+    const all = ["alice", "bob", "carol"];
+    const { hooks } = phones(all);
+    const [a, b, c] = hooks as [(typeof hooks)[0], (typeof hooks)[0], (typeof hooks)[0]];
+    await agree(hooks);
+
+    // Carol drops off the roster (her hook stops being driven) and the rest reroll.
+    c.unmount();
+    a.rerender({ ids: ["alice", "bob"] });
+    b.rerender({ ids: ["alice", "bob"] });
+    act(() => a.result.current.rerollRound());
+    await agree([a, b]);
+
+    // Her screen comes back: same phone, same memory.
+    const woken = draw(c.room, all);
+    a.rerender({ ids: all });
+    b.rerender({ ids: all });
+    await agree([a, b, woken]);
+    expect(woken.result.current.contributors).toBe(3);
+  });
+
+  it("for a watcher who arrives after a player left", async () => {
+    const { rooms, hooks } = phones(["alice", "bob", "carol"]);
+    await agree(hooks);
+    hooks[2]!.unmount();
+
+    const room = createMockRoom({ peerId: "watcher" });
+    linkMockRooms(room, rooms[0]!);
+    const watcher = renderHook(() =>
+      useFairRng(room, "k", { peerIds: ["alice", "bob"], autoContribute: false }),
+    );
+    act(() => Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(rooms[0]!.doc), "remote"));
+    hooks[0]!.rerender({ ids: ["alice", "bob"] });
+    hooks[1]!.rerender({ ids: ["alice", "bob"] });
+    await agree([hooks[0]!, watcher]);
+    expect(watcher.result.current.contributors).toBe(3);
+  });
+
+  it("shows a watcher nothing when listed peers are split evenly", async () => {
+    const room = createMockRoom({ peerId: "watcher" });
+    for (const id of ["alice", "mallory"]) {
+      const hash = await bound(id, "s");
+      commits(room).set(id, hash);
+      reveals(room).set(id, { salt: "s", set: [[id, hash]] });
+    }
+    const { result } = renderHook(() =>
+      useFairRng(room, "k", { peerIds: ["alice", "mallory"], autoContribute: false }),
+    );
+    await settle();
+    expect(result.current.seed).toBeNull();
+  });
+
+  it("shows a late watcher nothing rather than a rewritten draw", async () => {
+    const { rooms, hooks } = phones(["alice", "bob", "mallory"]);
+    await agree(hooks);
+    hooks[2]!.unmount();
+    // After the draw Mallory swaps in a commitment and salt of her choosing.
+    const hash = await bound("mallory", "chosen");
+    act(() => {
+      commits(rooms[2]!).set("mallory", hash);
+      const old = reveals(rooms[2]!).get("mallory")!;
+      reveals(rooms[2]!).set("mallory", {
+        salt: "chosen",
+        set: old.set!.map(([id, h]) => [id!, id === "mallory" ? hash : h!]),
+      });
+    });
+
+    const room = createMockRoom({ peerId: "late" });
+    const late = draw(room, ["alice", "bob", "mallory"]);
+    act(() => Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(rooms[0]!.doc), "remote"));
+    await settle();
+    expect(late.result.current.seed).toBeNull();
   });
 });
 
@@ -325,5 +434,41 @@ describe("useCommitRevealHook against a hostile peer", () => {
     await waitFor(() =>
       expect(result.current.entries.bob?.reveal?.payload).toEqual({ vote: "no" }),
     );
+  });
+});
+
+describe("junk written by a peer", () => {
+  it("does not crash the draw", async () => {
+    const room = createMockRoom({ peerId: "alice" });
+    const { result } = draw(room, ["alice"]);
+    act(() => {
+      (commits(room) as Y.Map<unknown>).set("x", 1n);
+      (reveals(room) as Y.Map<unknown>).set("x", { salt: 1n, set: [[1n, 2n]] });
+      (reveals(room) as Y.Map<unknown>).set("y", { salt: "s", set: [["y", 1n]] });
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+  });
+
+  it("does not crash commit-reveal", async () => {
+    const room = createMockRoom({ peerId: "alice" });
+    const { result } = renderHook(() => useCommitRevealHook<unknown>(room, "app", "ballot"));
+    act(() => {
+      room.doc.getMap("ballot:commits").set("x", "00");
+      room.doc.getMap("ballot:reveals").set("x", { salt: "s", payload: 1n });
+    });
+    await settle();
+    expect(result.current.entries.x?.reveal).toBeUndefined();
+  });
+
+  it("does not stop later rerolls", async () => {
+    const room = createMockRoom({ peerId: "alice" });
+    const { result } = draw(room, ["alice"]);
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => void (rounds(room) as Y.Array<unknown>).push([Number.MAX_SAFE_INTEGER, "junk"]));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const before = result.current.seed;
+    act(() => result.current.rerollRound());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.seed).not.toBe(before);
   });
 });

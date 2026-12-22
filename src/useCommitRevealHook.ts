@@ -41,8 +41,14 @@ type Stored<T> = { salt: string; payload: T };
 const boundHash = (roomId: string, key: string, peerId: string, salt: string, payload: string) =>
   sha256Hex(JSON.stringify(["mesh-commit-reveal", 2, roomId, key, peerId, salt, payload]));
 
-const signature = (hash: string, r: { salt: string; payload: unknown }) =>
-  JSON.stringify([hash, r.salt, r.payload]);
+/** JSON text of a peer's value, or null if it can't be one (a BigInt, say). */
+function textOf(value: unknown): string | null {
+  try {
+    return JSON.stringify(value) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Generic commit-reveal flow. Each peer commits a hash, stores the salt+payload
@@ -91,7 +97,8 @@ export function useCommitRevealHook<T>(
   reveals?.forEach((reveal, peerId) => {
     const hash = commits?.get(peerId);
     if (typeof hash !== "string" || typeof reveal?.salt !== "string") return;
-    pairs.push({ peerId, hash, reveal, sig: signature(hash, reveal) });
+    const sig = textOf([hash, reveal.salt, reveal.payload]);
+    if (sig !== null) pairs.push({ peerId, hash, reveal, sig });
   });
   const pending = JSON.stringify([key, room?.roomId, pairs.map((p) => [p.peerId, p.sig])]);
 

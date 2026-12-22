@@ -56,6 +56,13 @@ describe("useFileShare against a hostile sender", () => {
     expect(listed()).toEqual(["ok"]);
   });
 
+  it("does not crash on extra manifest fields it can't serialise", () => {
+    const { room, listed, result } = share();
+    act(() => void plant(room, "f", { extra: 1n }, [b64("abc")]));
+    expect(listed()).toEqual(["f"]);
+    expect(result.current.files[0]!.manifest).not.toHaveProperty("extra");
+  });
+
   it("drops a file whose chunks are junk or bigger than claimed", async () => {
     const { room, listed, result } = share();
     act(() => {
@@ -84,6 +91,7 @@ describe("useFileShare against a hostile sender", () => {
     ["image/svg+xml", "application/octet-stream"],
     ["application/xhtml+xml", "application/octet-stream"],
     ["audio/x, text/html", "application/octet-stream"],
+    ["audio/x+xml", "application/octet-stream"],
     ["image/png;a=1, text/html", "image/png"],
     ["IMAGE/JPEG", "image/jpeg"],
     ["audio/webm;codecs=opus", "audio/webm"],

@@ -6,14 +6,18 @@
 
 - **BREAKING (`useFairRng` wire format and timing):** a commitment is now bound
   to its room, key, round and peer, so a copied one no longer verifies (with the
-  old XOR seed, a copy could cancel its original). Each client freezes the set
-  of commitments before revealing, and the seed is a SHA-256 over that set's
-  salts. `seed` is now null, and `shuffle` returns its input, until `ready`;
-  before, it was built from whichever reveals had landed. A peer that joins
-  after a draw starts a new round instead of being mixed into the finished one.
+  old XOR seed, a copy could cancel its original). Each listed phone freezes
+  the set of commitments before revealing, and the seed is a SHA-256 over that
+  set's salts. `seed` is now null, and `shuffle` returns its input, until
+  `ready`; before, it was built from whichever reveals had landed. When listed
+  phones have frozen different sets (someone joined or woke up), everyone
+  starts a new round instead of mixing salts into a finished one. A phone that
+  is not in `peerIds` follows the set most listed peers drew from. Round
+  numbers moved to a `Y.Array` so no written value can block later rerolls.
   All phones in a room need a build with this change.
   Writes are still unsigned: a hostile peer can stall a round, force a redraw,
-  or edit the roster that `peerIds` comes from.
+  or edit the roster that `peerIds` comes from. Two tabs on one device, which
+  `useRoster` shows one at a time, can briefly disagree.
 - `useCommitRevealHook` lists a peer's reveal only when it matches that peer's
   own commitment; before, `entries` held whatever had been written.
   Commitments made by older builds still open.
@@ -26,6 +30,8 @@
   rejects a `chunkBytes` so small that receivers would ignore the file.
   New chunks no longer re-read earlier ones, and progress renders at most every
   100 ms.
+- Junk values written by a peer (a `BigInt`, say) no longer crash
+  `useFairRng`, `useCommitRevealHook` or `useFileShare`.
 - `SafeMarkdown` / `renderMarkdownToSafeHtml` now check links with the URL
   parser through `safeUrl()` (http, https, mailto, tel) instead of a scheme
   regex on the raw attribute. Obfuscated links such as `jav&#x09;ascript:` or
