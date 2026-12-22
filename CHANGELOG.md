@@ -4,6 +4,35 @@
 
 ### Security
 
+- **BREAKING (`useFairRng` wire format and timing):** a commitment is now bound
+  to its room, key, reroll count, player list and peer, so a copied one no
+  longer verifies (with the old XOR seed, a copy could cancel its original).
+  Each listed phone freezes the commitments before revealing, and the seed is a
+  SHA-256 over their salts. `seed` is now null, and `shuffle` returns its
+  input, until every listed peer has revealed; before, it was built from
+  whichever reveals had landed. A changed player list is a new round, and going
+  back to an earlier list brings its result back. A phone that is not in
+  `peerIds` only watches. The draw waits for every listed peer: phones must
+  pass the same list, or those that see an extra player stay at null. An app
+  that freezes its list must refresh it when it rerolls (`mesh-picker` does this
+  today and needs that change before its next build). Rerolls are stored differently, so they can't be
+  blocked by writing a huge number. All phones in a room need a build with this
+  change. Writes are still unsigned: a hostile peer can stall a round, make
+  phones disagree, force rerolls, or edit the list that `peerIds` comes from.
+- `useCommitRevealHook` lists a peer's reveal only when it matches that peer's
+  own commitment; before, `entries` held whatever had been written.
+  Commitments made by older builds still open.
+- `useFileShare` checks what it receives. Files whose manifest is malformed,
+  larger than `maxBytes` or claims too many chunks are not listed, and a file is
+  `complete` only when its bytes add up to `size`. `blobOf` types anything other
+  than raster images, audio, video, plain text and PDF as
+  `application/octet-stream`, so a shared HTML or SVG file can no longer run on
+  the app's origin. Download names lose path and control characters. `send`
+  rejects a `chunkBytes` so small that receivers would ignore the file.
+  New chunks no longer re-read earlier ones, and progress renders at most every
+  100 ms.
+- Junk values written by a peer (a `BigInt`, say) no longer crash
+  `useFairRng`, `useCommitRevealHook` or `useFileShare`.
 - `SafeMarkdown` / `renderMarkdownToSafeHtml` now check links with the URL
   parser through `safeUrl()` (http, https, mailto, tel) instead of a scheme
   regex on the raw attribute. Obfuscated links such as `jav&#x09;ascript:` or

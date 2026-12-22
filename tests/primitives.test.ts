@@ -4,7 +4,7 @@
  * Uses @testing-library/react's renderHook + createMockRoom / linkMockRooms
  * to verify both single-peer behavior and two-peer mesh sync.
  */
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMeshConfig } from "../src/MeshConfig";
@@ -282,16 +282,11 @@ describe("useFairRng", () => {
     const b = renderHook(() =>
       useFairRng(roomB, "round1", { peerIds, minContributors: 2 }),
     );
-    await act(async () => {
-      await settle();
+    // Commit, reveal and verify take several render passes on each side.
+    await waitFor(() => {
+      expect(a.result.current.ready).toBe(true);
+      expect(b.result.current.ready).toBe(true);
     });
-    b.rerender();
-    a.rerender();
-    await act(async () => {
-      await settle();
-    });
-    a.rerender();
-    b.rerender();
 
     expect(a.result.current.contributors).toBe(2);
     expect(a.result.current.ready).toBe(true);
