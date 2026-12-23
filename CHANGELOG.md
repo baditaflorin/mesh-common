@@ -83,6 +83,15 @@
 
 ### Fixed
 
+- `useYRoom` now returns the same object while the room and peer count are
+  unchanged, instead of a new one on every presence update. An app that built a
+  clock with `useMemo(() => createClockSync(room.provider), [room])` looped
+  forever (React error #185), because publishing the clock produced a new room.
+  Presence updates still re-render. A memo or effect keyed on `room` no longer
+  re-runs for them.
+- `useRoomLifecycle` reads the `{ connected }` that y-webrtc actually sends. It
+  looked for `{ status }`, so every status event read as disconnected; the new
+  room object on each presence update had been hiding that.
 - `useThreadedMessages` no longer hangs the tab on hostile records. A record
   whose `id` differed from its map key could splice itself into its own
   subtree and loop the tree walk forever; such records, and records with a

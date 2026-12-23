@@ -67,12 +67,15 @@ export function getKnownPeerCount(provider: PeerAwareProvider | null): number {
  *
  * - Fetches TURN credentials on mount (best-effort; STUN-only fallback).
  * - Destroys + recreates the provider when roomId changes.
- * - Tracks live peer count via the awareness `change` event.
+ * - Tracks live peer count via the awareness `change` event. Every presence
+ *   change re-renders the caller; the returned object is only replaced when
+ *   something in it (the room or the peer count) changes.
  *
  * Each app holds the Y.Doc and pulls Y.Map / Y.Array shapes off it as needed.
  */
 export function useYRoom(config: MeshConfig, roomId: string): YRoom | null {
   const [room, setRoom] = useState<YRoom | null>(null);
+  const [, setPresenceTick] = useState(0);
   const versionRef = useRef(0);
 
   const s = useMemo(
@@ -98,16 +101,27 @@ export function useYRoom(config: MeshConfig, roomId: string): YRoom | null {
 
       const updatePeers = () => {
         if (disposed) return;
-        const provider = sync?.provider as PeerAwareProvider | null;
-        const count = getKnownPeerCount(provider);
-        setRoom({
-          doc: sync!.doc,
-          provider: sync!.provider,
-          peerId: sync!.peerId,
-          deviceId: sync!.deviceId,
-          peerCount: count,
-          roomId,
-        });
+        const current = sync!;
+        const count = getKnownPeerCount(current.provider as PeerAwareProvider | null);
+        // Keep the same object while nothing in it changes. Apps key memos and
+        // effects on `room`; one that publishes presence from such a memo (as
+        // createClockSync does) would otherwise get a new room for it, publish
+        // again, and never stop.
+        setRoom((prev) =>
+          prev?.doc === current.doc && prev.peerCount === count
+            ? prev
+            : {
+                doc: current.doc,
+                provider: current.provider,
+                peerId: current.peerId,
+                deviceId: current.deviceId,
+                peerCount: count,
+                roomId,
+              },
+        );
+        // Presence changes still re-render the caller, for apps that read
+        // awareness while rendering.
+        setPresenceTick((n) => n + 1);
       };
       updatePeers();
 
