@@ -265,10 +265,12 @@ in `docs/mesh-common.json`; to see which live apps are behind:
 git fetch origin && node scripts/check-stale-consumers.mjs
 ```
 
-It exits 1 when any app is behind on `src/` or `package.json`. Apps whose build
-does not write that file yet are counted as `unstamped`; copy the last lines of
+It exits 1 when any app is behind on `src/` or `package.json`. An app whose
+build does not write that file is `old` when its site was published before the
+latest such change, and `unstamped` when that can't be told; name apps as
+arguments to list them. Copy the last lines of
 [`scaffold/template/scripts/build-pages.sh`](scaffold/template/scripts/build-pages.sh)
-into the app to fix that.
+into an app to have it report exactly.
 
 ## Testing — CPU only
 

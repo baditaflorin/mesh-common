@@ -23,6 +23,12 @@ describe("classify", () => {
     expect(classify(rev, behind(null)).state).toBe("unknown");
   });
 
+  it("calls an unstamped site old only when it predates the shipped change", () => {
+    expect(classify(null, behind(0), 1_000, 2_000)).toEqual({ state: "old" });
+    expect(classify(null, behind(0), 3_000, 2_000)).toEqual({ state: "unstamped" });
+    expect(classify(null, behind(0), NaN, 2_000)).toEqual({ state: "unstamped" });
+  });
+
   it("never hands a malformed stamp to git", () => {
     const git = () => {
       throw new Error("must not be called");
