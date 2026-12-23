@@ -158,6 +158,9 @@
 
 ### Added
 
+- `scripts/check-stale-consumers.mjs` lists the live apps whose build is behind
+  this repo's shipped code, and new apps record the `mesh-common` commit of each
+  build in `docs/mesh-common.json`.
 - Woodpecker CI (`.woodpecker.yml`) on pull requests and pushes to `main`:
   `npm ci`, `tsc --noEmit`, `vitest run`, `npm run demo:check`, and on pull
   requests the docs gate against `origin/main`.

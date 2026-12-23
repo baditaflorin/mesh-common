@@ -255,6 +255,21 @@ gh api -X POST repos/baditaflorin/mesh-when2meet/pages \
   -f 'source[branch]=main' -f 'source[path]=/docs'
 ```
 
+## Which apps still run old code
+
+Apps commit their built `docs/`, so a fix merged here reaches players only when an
+app is rebuilt and pushed. An app's build records the `mesh-common` commit it used
+in `docs/mesh-common.json`; to see which live apps are behind:
+
+```bash
+git fetch origin && node scripts/check-stale-consumers.mjs
+```
+
+It exits 1 when any app is behind on `src/` or `package.json`. Apps whose build
+does not write that file yet are counted as `unstamped`; copy the last lines of
+[`scaffold/template/scripts/build-pages.sh`](scaffold/template/scripts/build-pages.sh)
+into the app to fix that.
+
 ## Testing — CPU only
 
 Build once (GPU), run many times (CPU). Three test layers, all in the scaffold so every new app inherits them.
