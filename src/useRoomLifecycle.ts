@@ -14,11 +14,11 @@ type ProviderEvents = {
   connected?: boolean;
   on?: (
     event: "status",
-    callback: (event: { status?: string }) => void,
+    callback: (event: { status?: string; connected?: boolean }) => void,
   ) => void;
   off?: (
     event: "status",
-    callback: (event: { status?: string }) => void,
+    callback: (event: { status?: string; connected?: boolean }) => void,
   ) => void;
   connect?: () => void;
   disconnect?: () => void;
@@ -42,9 +42,10 @@ export function useRoomLifecycle(room: YRoom | null): RoomLifecycle {
       setError(null);
       return;
     }
-    const update = (event: { status?: string }) => {
-      const next: RoomLifecycleStatus =
-        event.status === "connected" ? "connected" : "disconnected";
+    const update = (event: { status?: string; connected?: boolean }) => {
+      // y-webrtc reports `{ connected }`; other providers report `{ status }`.
+      const connected = event.connected ?? event.status === "connected";
+      const next: RoomLifecycleStatus = connected ? "connected" : "disconnected";
       setStatus(next);
       if (next === "connected") {
         setJoinedAt((current) => current ?? Date.now());
