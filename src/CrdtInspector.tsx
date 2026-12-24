@@ -55,7 +55,7 @@ function describeShared(value: unknown): { kind: string; size: number; preview: 
 
 export function CrdtInspector({ room, enabled, paused }: CrdtInspectorProps): ReactElement | null {
   const active = enabled ?? queryParamSet("inspect");
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const [bytesPerSec, setBytesPerSec] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -94,7 +94,8 @@ export function CrdtInspector({ room, enabled, paused }: CrdtInspectorProps): Re
     }
     out.sort((a, b) => (a.name < b.name ? -1 : 1));
     return out;
-  }, [active, room]);
+    // `tick` advances on every update and heartbeat; `room` alone no longer changes.
+  }, [active, room, tick]);
 
   if (!active) return null;
 

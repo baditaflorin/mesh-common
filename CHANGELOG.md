@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **`CrdtInspector` stopped refreshing its list.** It recomputed only when the
+  room object changed, which no longer happens on presence updates (#133). It now
+  refreshes on every document update and once a second.
 - **`meshNow()` could return half a millisecond.** With an even number of
   clocks, two phones being the common case, the median is the average of two
   values, so shared timestamps such as `mesh-snap`'s shutter fire time ended in
