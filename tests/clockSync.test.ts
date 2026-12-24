@@ -176,6 +176,26 @@ describe("agreement", () => {
   });
 });
 
+describe("whole milliseconds", () => {
+  it("returns a whole ms, the same on both peers, when their clocks differ by an odd amount", () => {
+    const a = makeFakeProvider(1);
+    const syncA = createClockSync(a.provider);
+    a.injectPeer(2, realNow + 1);
+    const meshA = syncA.meshNow();
+
+    vi.setSystemTime(realNow + 1);
+    const b = makeFakeProvider(2);
+    const syncB = createClockSync(b.provider);
+    b.injectPeer(1, realNow);
+    const meshB = syncB.meshNow();
+
+    expect(Number.isInteger(meshA)).toBe(true);
+    expect(meshA).toBe(meshB);
+    syncA.destroy();
+    syncB.destroy();
+  });
+});
+
 describe("hostile or broken clocks", () => {
   it("ignores a peer more than 10 minutes off", () => {
     const fake = makeFakeProvider();
