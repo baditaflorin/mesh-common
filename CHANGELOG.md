@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **`meshNow()` could return half a millisecond.** With an even number of
+  clocks, two phones being the common case, the median is the average of two
+  values, so shared timestamps such as `mesh-snap`'s shutter fire time ended in
+  `.5` whenever the two offsets differed by an odd number. It now returns whole
+  milliseconds, like `Date.now()`.
 - **Settings could blank the whole app.** With the room busy, opening Settings
   could end in React error #185 (an update loop inside the old Radix dialog
   ref handling) and unmount the page. The six Radix packages move to current

@@ -87,7 +87,10 @@ export function createClockSync(provider: WebrtcProvider | null): ClockSync {
       offsets.length % 2 === 1
         ? (offsets[mid] ?? 0)
         : ((offsets[mid - 1] ?? 0) + (offsets[mid] ?? 0)) / 2;
-    return defaultNow() + median;
+    // Whole milliseconds, like Date.now(): an even number of clocks can put
+    // the median on half a ms. Round the sum, not the median, so two peers
+    // round the same instant the same way.
+    return Math.round(defaultNow() + median);
   };
 
   const destroy = () => {
