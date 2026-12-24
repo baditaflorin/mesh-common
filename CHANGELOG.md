@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Settings could blank the whole app.** With the room busy, opening Settings
+  could end in React error #185 (an update loop inside the old Radix dialog
+  ref handling) and unmount the page. The six Radix packages move to current
+  releases (`react-dialog` 1.3.6). In Shared Timer's browser suite the loop
+  showed up in 9 of 10 runs before and 0 of 10 after. Bundles grow by about
+  18 KB of uncompressed JavaScript. Published apps need a rebuild to get this.
+
 ### Security
 
 - **BREAKING (`useFairRng` wire format and timing):** a commitment is now bound
