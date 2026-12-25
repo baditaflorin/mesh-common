@@ -17,6 +17,8 @@
   only because every phone was in "default".
 - An invite opened in a tab that already shows the app now switches rooms.
   Only the hash changes in that case, and `MeshShell` ignored it.
+- The Room ID field no longer lets a phone keyboard capitalise the first letter,
+  which opened a different room.
 
 ### Fixed
 

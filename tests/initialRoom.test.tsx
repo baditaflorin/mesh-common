@@ -7,6 +7,7 @@ import {
   generateMeshRoomId,
   initialMeshRoomId,
   MeshShell,
+  SettingsDrawer,
 } from "../src/index";
 
 const PREFIX = "mesh-room-test";
@@ -157,6 +158,16 @@ describe("initialMeshRoomId", () => {
       throw new DOMException("denied", "SecurityError");
     });
     expect(initialMeshRoomId(bare)).toMatch(PRIVATE_ROOM);
+  });
+});
+
+describe("SettingsDrawer", () => {
+  it("does not let a phone keyboard capitalise a room name", () => {
+    const config = meshConfig();
+    render(
+      <SettingsDrawer config={config} open onClose={() => {}} roomId="k7mq-2xrd-9wpt" onRoomChange={() => {}} />,
+    );
+    expect(screen.getByLabelText("Room ID").getAttribute("autocapitalize")).toBe("none");
   });
 });
 

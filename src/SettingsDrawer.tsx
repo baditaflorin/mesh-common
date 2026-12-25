@@ -114,6 +114,10 @@ export function SettingsDrawer({
             value={roomId}
             onChange={(e) => onRoomChange(e.target.value)}
             autoComplete="off"
+            // Room names are case-sensitive; a phone keyboard would start with
+            // a capital and open a different room.
+            autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
           />
         </label>
