@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-08-26T03:33:33.594Z",
-  "total": 201,
+  "generatedAt": "2026-12-25T18:14:15.843Z",
+  "total": 205,
   "demos": [
     {
       "id": "mesh-2-truths-1-lie",
@@ -582,6 +582,30 @@
         "onboarding",
         "personal tools"
       ]
+    },
+    {
+      "id": "mesh-codenames",
+      "name": "Codenames",
+      "description": "A shared 5 by 5 grid of words. Only the two clue-givers see the colour key; everybody else guesses on their own phone.",
+      "liveUrl": "https://baditaflorin.github.io/mesh-codenames/",
+      "sourceUrl": "https://github.com/baditaflorin/mesh-codenames",
+      "status": "ok",
+      "recordingStatus": "OK",
+      "recordingUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-codenames/demo.gif",
+      "previewUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-codenames/preview.png",
+      "trl": 3,
+      "category": "Games",
+      "subcategory": "Conversation & bluffing",
+      "useCases": [
+        "icebreakers",
+        "game night",
+        "small groups"
+      ],
+      "provenance": {
+        "sourceCommit": "926327d1a663897ff7c2172d9d649c1ce5011a72",
+        "releaseCommit": "926327d1a663897ff7c2172d9d649c1ce5011a72",
+        "recordedAt": "2026-12-25T18:12:06Z"
+      }
     },
     {
       "id": "mesh-cohort-scheduler",
@@ -1819,6 +1843,30 @@
       ]
     },
     {
+      "id": "mesh-most-likely",
+      "name": "Most Likely",
+      "description": "A card asks who is most likely to do it. Everybody votes, and the votes open at the same time.",
+      "liveUrl": "https://baditaflorin.github.io/mesh-most-likely/",
+      "sourceUrl": "https://github.com/baditaflorin/mesh-most-likely",
+      "status": "ok",
+      "recordingStatus": "OK",
+      "recordingUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-most-likely/demo.gif",
+      "previewUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-most-likely/preview.png",
+      "trl": 2,
+      "category": "Social",
+      "subcategory": "Conversation & connection",
+      "useCases": [
+        "friends",
+        "communities",
+        "small groups"
+      ],
+      "provenance": {
+        "sourceCommit": "5fba21a943139e0b22935a785a67e3ed871e7598",
+        "releaseCommit": "5fba21a943139e0b22935a785a67e3ed871e7598",
+        "recordedAt": "2026-12-25T18:12:06Z"
+      }
+    },
+    {
       "id": "mesh-name-game",
       "name": "mesh-name-game",
       "description": "",
@@ -2107,6 +2155,30 @@
         "community input",
         "prioritization"
       ]
+    },
+    {
+      "id": "mesh-picker",
+      "name": "Picker",
+      "description": "Teams, a turn order, secret gifts or one winner, drawn from a number that every phone in the room helped to make.",
+      "liveUrl": "https://baditaflorin.github.io/mesh-picker/",
+      "sourceUrl": "https://github.com/baditaflorin/mesh-picker",
+      "status": "ok",
+      "recordingStatus": "OK",
+      "recordingUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-picker/demo.gif",
+      "previewUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-picker/preview.png",
+      "trl": 4,
+      "category": "Decisions",
+      "subcategory": "Selection & ranking",
+      "useCases": [
+        "team decisions",
+        "choices",
+        "small groups"
+      ],
+      "provenance": {
+        "sourceCommit": "8cec2778153eb2de9fa32a6ec1fcbb9613efcd22",
+        "releaseCommit": "8cec2778153eb2de9fa32a6ec1fcbb9613efcd22",
+        "recordedAt": "2026-12-25T18:12:36Z"
+      }
     },
     {
       "id": "mesh-pictionary",
@@ -2487,6 +2559,30 @@
         "workshops",
         "teams"
       ]
+    },
+    {
+      "id": "mesh-reaction",
+      "name": "Reaction",
+      "description": "The screen turns green on every phone at once. The fastest finger wins; too early is a false start.",
+      "liveUrl": "https://baditaflorin.github.io/mesh-reaction/",
+      "sourceUrl": "https://github.com/baditaflorin/mesh-reaction",
+      "status": "ok",
+      "recordingStatus": "OK",
+      "recordingUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-reaction/demo.gif",
+      "previewUrl": "https://baditaflorin.github.io/mesh-common/demos/mesh-reaction/preview.png",
+      "trl": 3,
+      "category": "Social",
+      "subcategory": "Conversation & connection",
+      "useCases": [
+        "friends",
+        "communities",
+        "small groups"
+      ],
+      "provenance": {
+        "sourceCommit": "1fc25fdbc51e404cc4ef547a8fc626cc1b1ac367",
+        "releaseCommit": "1fc25fdbc51e404cc4ef547a8fc626cc1b1ac367",
+        "recordedAt": "2026-12-25T18:12:36Z"
+      }
     },
     {
       "id": "mesh-reaction-wall",

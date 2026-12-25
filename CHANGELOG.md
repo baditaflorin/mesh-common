@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **The front page says "more than 200 apps"** instead of 134, and shows the
+  current version. The demo list gains recordings for codenames, most-likely,
+  picker and reaction, so it now holds 205 apps.
 - **The plain link of an app no longer puts strangers in one room.** Apps fell
   back to a room called "default", so everyone who opened the bare address met
   there. `initialMeshRoomId(config)` now picks the room: the one named by the

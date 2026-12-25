@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Mesh fleet demos — 201 apps</title>
+  <title>Mesh fleet demos — 205 apps</title>
   <style>
     :root { color-scheme: dark; --ink: #edf2ff; --muted: #9eabc4; --line: rgba(181, 194, 230, .16); --panel: rgba(20, 29, 50, .78); --panel-strong: #17203a; --violet: #a78bfa; --cyan: #67e8f9; --green: #6ee7b7; }
     * { box-sizing: border-box; }
@@ -62,7 +62,7 @@
     <div class="hero">
       <p class="eyebrow">Browser-local collaboration</p>
       <h1>Find the right shared moment.</h1>
-      <p class="sub">201 recorded apps for games, facilitation, creative play, and real-world coordination. Every card is a real two-peer recording.</p>
+      <p class="sub">205 recorded apps for games, facilitation, creative play, and real-world coordination. Every card is a real two-peer recording.</p>
     </div>
     <div class="rootless-banner">
       Built with <a href="https://baditaflorin.github.io/rootless-computing/" target="_blank" rel="noreferrer">Rootless Computing</a>: no origin server, local-first data, and direct WebRTC/Yjs coordination through <a href="https://baditaflorin.github.io/mesh-common/" target="_blank" rel="noreferrer">mesh-common</a>.
@@ -73,9 +73,9 @@
         <label class="catalog-search"><span>Search</span><input id="demo-search" type="search" placeholder="Search apps, e.g. ‘bingo’ or ‘retro’" autocomplete="off" /></label>
         <label class="catalog-search"><span>Category</span><select id="demo-category"><option value="">All categories</option></select></label>
         <label class="catalog-search"><span>Subcategory</span><select id="demo-subcategory"><option value="">All subcategories</option></select></label>
-        <div class="filter-row" aria-label="Recording state"><span class="filter-label">Recording</span><button type="button" class="filter is-active" data-filter="all" aria-pressed="true">All <span>201</span></button><button type="button" class="filter" data-filter="ok" aria-pressed="false">Working <span>201</span></button><button type="button" class="filter" data-filter="fail" aria-pressed="false">Needs attention <span>0</span></button><button id="demo-reset" class="filter" type="button">Reset</button></div>
+        <div class="filter-row" aria-label="Recording state"><span class="filter-label">Recording</span><button type="button" class="filter is-active" data-filter="all" aria-pressed="true">All <span>205</span></button><button type="button" class="filter" data-filter="ok" aria-pressed="false">Working <span>205</span></button><button type="button" class="filter" data-filter="fail" aria-pressed="false">Needs attention <span>0</span></button><button id="demo-reset" class="filter" type="button">Reset</button></div>
         <details class="usecase-details"><summary>Filter by use case <span id="demo-usecase-summary">Optional · multi-select</span></summary><div class="usecase-tools"><label class="usecase-search"><span class="sr-only">Search use cases</span><input id="demo-usecase-search" type="search" placeholder="Search use cases" autocomplete="off" /></label><button id="demo-usecase-expand" class="filter usecase-expand" type="button" hidden></button></div><div id="demo-usecase-chips" class="usecase-row" aria-label="Filter by one or more use cases"></div></details>
-        <p id="demo-results" class="catalog-results" role="status" aria-live="polite">Showing all 201 demos</p>
+        <p id="demo-results" class="catalog-results" role="status" aria-live="polite">Showing all 205 demos</p>
       </div>
     </section>
   </header>
@@ -767,6 +767,29 @@
         <p class="card-taxonomy">Privacy &amp; utilities <span>·</span> Links, QR &amp; transfer</p>
         <div class="usecase-list"><span>sharing</span><span>onboarding</span><span>personal tools</span></div>
         <code class="slug">mesh-clipboard-bridge</code>
+      </div>
+    </article>
+
+
+    <article
+      class="card ok"
+      data-name="codenames"
+      data-slug="mesh-codenames"
+      data-status="ok"
+      data-trl="3"
+      data-category="Games"
+      data-subcategory="Conversation &amp; bluffing"
+      data-usecases="icebreakers|game night|small groups"
+    >
+      <div class="media">
+        <img class="gif" src="mesh-codenames/demo.gif" alt="Codenames demo" loading="lazy" />
+      </div>
+      <div class="card-body">
+        <div class="card-meta"><span class="status status-ok" aria-label="Recording status: OK">OK</span><span class="trl trl-3">TRL 3</span></div>
+        <a class="title" href="https://baditaflorin.github.io/mesh-codenames/" target="_blank" rel="noreferrer" aria-label="Open Codenames demo">Codenames <span aria-hidden="true">↗</span></a>
+        <p class="card-taxonomy">Games <span>·</span> Conversation &amp; bluffing</p>
+        <div class="usecase-list"><span>icebreakers</span><span>game night</span><span>small groups</span></div>
+        <code class="slug">mesh-codenames</code>
       </div>
     </article>
 
@@ -2268,6 +2291,29 @@
 
     <article
       class="card ok"
+      data-name="most likely"
+      data-slug="mesh-most-likely"
+      data-status="ok"
+      data-trl="2"
+      data-category="Social"
+      data-subcategory="Conversation &amp; connection"
+      data-usecases="friends|communities|small groups"
+    >
+      <div class="media">
+        <img class="gif" src="mesh-most-likely/demo.gif" alt="Most Likely demo" loading="lazy" />
+      </div>
+      <div class="card-body">
+        <div class="card-meta"><span class="status status-ok" aria-label="Recording status: OK">OK</span><span class="trl trl-2">TRL 2</span></div>
+        <a class="title" href="https://baditaflorin.github.io/mesh-most-likely/" target="_blank" rel="noreferrer" aria-label="Open Most Likely demo">Most Likely <span aria-hidden="true">↗</span></a>
+        <p class="card-taxonomy">Social <span>·</span> Conversation &amp; connection</p>
+        <div class="usecase-list"><span>friends</span><span>communities</span><span>small groups</span></div>
+        <code class="slug">mesh-most-likely</code>
+      </div>
+    </article>
+
+
+    <article
+      class="card ok"
       data-name="mesh-name-game"
       data-slug="mesh-name-game"
       data-status="ok"
@@ -2607,6 +2653,29 @@
         <p class="card-taxonomy">Decisions <span>·</span> Voting &amp; consensus</p>
         <div class="usecase-list"><span>team decisions</span><span>community input</span><span>prioritization</span></div>
         <code class="slug">mesh-petition</code>
+      </div>
+    </article>
+
+
+    <article
+      class="card ok"
+      data-name="picker"
+      data-slug="mesh-picker"
+      data-status="ok"
+      data-trl="4"
+      data-category="Decisions"
+      data-subcategory="Selection &amp; ranking"
+      data-usecases="team decisions|choices|small groups"
+    >
+      <div class="media">
+        <img class="gif" src="mesh-picker/demo.gif" alt="Picker demo" loading="lazy" />
+      </div>
+      <div class="card-body">
+        <div class="card-meta"><span class="status status-ok" aria-label="Recording status: OK">OK</span><span class="trl trl-4">TRL 4</span></div>
+        <a class="title" href="https://baditaflorin.github.io/mesh-picker/" target="_blank" rel="noreferrer" aria-label="Open Picker demo">Picker <span aria-hidden="true">↗</span></a>
+        <p class="card-taxonomy">Decisions <span>·</span> Selection &amp; ranking</p>
+        <div class="usecase-list"><span>team decisions</span><span>choices</span><span>small groups</span></div>
+        <code class="slug">mesh-picker</code>
       </div>
     </article>
 
@@ -3067,6 +3136,29 @@
         <p class="card-taxonomy">Decisions <span>·</span> Voting &amp; consensus</p>
         <div class="usecase-list"><span>feedback</span><span>workshops</span><span>teams</span></div>
         <code class="slug">mesh-rating-board</code>
+      </div>
+    </article>
+
+
+    <article
+      class="card ok"
+      data-name="reaction"
+      data-slug="mesh-reaction"
+      data-status="ok"
+      data-trl="3"
+      data-category="Social"
+      data-subcategory="Conversation &amp; connection"
+      data-usecases="friends|communities|small groups"
+    >
+      <div class="media">
+        <img class="gif" src="mesh-reaction/demo.gif" alt="Reaction demo" loading="lazy" />
+      </div>
+      <div class="card-body">
+        <div class="card-meta"><span class="status status-ok" aria-label="Recording status: OK">OK</span><span class="trl trl-3">TRL 3</span></div>
+        <a class="title" href="https://baditaflorin.github.io/mesh-reaction/" target="_blank" rel="noreferrer" aria-label="Open Reaction demo">Reaction <span aria-hidden="true">↗</span></a>
+        <p class="card-taxonomy">Social <span>·</span> Conversation &amp; connection</p>
+        <div class="usecase-list"><span>friends</span><span>communities</span><span>small groups</span></div>
+        <code class="slug">mesh-reaction</code>
       </div>
     </article>
 

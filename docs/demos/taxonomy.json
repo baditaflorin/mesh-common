@@ -269,6 +269,15 @@
       "personal tools"
     ]
   },
+  "mesh-codenames": {
+    "category": "Games",
+    "subcategory": "Conversation & bluffing",
+    "useCases": [
+      "icebreakers",
+      "game night",
+      "small groups"
+    ]
+  },
   "mesh-cohort-scheduler": {
     "category": "Productivity",
     "subcategory": "Coordination & planning",
@@ -854,6 +863,15 @@
       "self-reflection"
     ]
   },
+  "mesh-most-likely": {
+    "category": "Social",
+    "subcategory": "Conversation & connection",
+    "useCases": [
+      "friends",
+      "communities",
+      "small groups"
+    ]
+  },
   "mesh-name-game": {
     "category": "Social",
     "subcategory": "Conversation & connection",
@@ -987,6 +1005,15 @@
       "team decisions",
       "community input",
       "prioritization"
+    ]
+  },
+  "mesh-picker": {
+    "category": "Decisions",
+    "subcategory": "Selection & ranking",
+    "useCases": [
+      "team decisions",
+      "choices",
+      "small groups"
     ]
   },
   "mesh-pictionary": {
@@ -1167,6 +1194,15 @@
       "feedback",
       "workshops",
       "teams"
+    ]
+  },
+  "mesh-reaction": {
+    "category": "Social",
+    "subcategory": "Conversation & connection",
+    "useCases": [
+      "friends",
+      "communities",
+      "small groups"
     ]
   },
   "mesh-reaction-wall": {
