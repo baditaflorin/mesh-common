@@ -9,9 +9,25 @@
       "name": "Appreciation Circle",
       "description": "A peer-to-peer appreciation ritual: write a private note, then reveal the room's thanks together."
     },
+    "mesh-codenames": {
+      "name": "Codenames",
+      "description": "A shared 5 by 5 grid of words. Only the two clue-givers see the colour key; everybody else guesses on their own phone."
+    },
+    "mesh-most-likely": {
+      "name": "Most Likely",
+      "description": "A card asks who is most likely to do it. Everybody votes, and the votes open at the same time."
+    },
     "mesh-network-builder": {
       "name": "Linkfield",
       "description": "Build a consented contact map with two-way QR confirmation and export-ready records."
+    },
+    "mesh-picker": {
+      "name": "Picker",
+      "description": "Teams, a turn order, secret gifts or one winner, drawn from a number that every phone in the room helped to make."
+    },
+    "mesh-reaction": {
+      "name": "Reaction",
+      "description": "The screen turns green on every phone at once. The fastest finger wins; too early is a false start."
     },
     "mesh-room-soundtrack": {
       "name": "Room Soundtrack",
