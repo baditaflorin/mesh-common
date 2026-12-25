@@ -176,9 +176,10 @@ describe("a person's code from another room", () => {
   });
 
   it("counts for somebody who is there but has written nothing", async () => {
-    const present = { awareness: { getStates: () => new Map([[42, {}]]) } };
+    const connection = { synced: true };
+    const provider = { room: { webrtcConns: new Map([["ana", connection]]) } };
     const ben = setup();
-    ben.meet(newRoom(ANA, { provider: present as unknown as YRoom["provider"] }));
+    ben.meet(newRoom(ANA, { provider: provider as unknown as YRoom["provider"] }));
     ben.exchange();
     paste(makeScanPayload(ANA, "42"));
     await wait(1_000);

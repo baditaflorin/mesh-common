@@ -44,8 +44,8 @@ export function isMeshPeerId(peerId: string): boolean {
 }
 
 const CHECK_MS = 250;
-/** How long someone present may take to write their first entry. */
-const PRESENT_MS = 2_000;
+/** Without entries of the scanned person, how long after the room answered. */
+const ANSWERED_MS = 2_000;
 /** After this the scan is handed over even if the other phone never answered. */
 const GIVE_UP_MS = 20_000;
 
@@ -67,10 +67,14 @@ function hasEntriesOf(room: YRoom, peerId: string): boolean {
   return isMeshPeerId(peerId) ? writers.includes(Number(peerId)) : writers.length > 0;
 }
 
-function isPresent(room: YRoom, peerId: string): boolean {
-  if (!isMeshPeerId(peerId)) return room.peerCount > 0;
+/**
+ * Has anybody in the room sent what they have? Presence alone can be 15 seconds
+ * late for somebody who has written nothing, so ask the connections too.
+ */
+function hasAnswer(room: YRoom): boolean {
   const provider = room.provider as PeerAwareProvider | null;
-  return provider?.awareness?.getStates().has(Number(peerId)) ?? false;
+  const connections = [...(provider?.room?.webrtcConns?.values() ?? [])];
+  return room.peerCount > 0 || connections.some((connection) => connection.synced);
 }
 
 type Props = {
@@ -139,14 +143,14 @@ export function MeshRoomFollow({ roomId, room, onRoomChange, children }: Props) 
   useEffect(() => {
     if (move?.step !== "moving") return;
     let waited = 0;
-    let present = 0;
+    let answered = 0;
     let known = false;
     const timer = setInterval(() => {
       waited += CHECK_MS;
       const here = roomRef.current;
       const there = here?.roomId === move.roomId;
-      if (there && isPresent(here, move.peerId)) present += CHECK_MS;
-      const ready = known || present >= PRESENT_MS || waited >= GIVE_UP_MS;
+      if (there && hasAnswer(here)) answered += CHECK_MS;
+      const ready = known || answered >= ANSWERED_MS || waited >= GIVE_UP_MS;
       known = there && hasEntriesOf(here, move.peerId);
       if (!ready) return;
       clearInterval(timer);
