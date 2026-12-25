@@ -38,6 +38,8 @@ export type PeerAwareProvider = {
    */
   room?: {
     bcConns?: { size: number };
+    /** Direct connections; `synced` once the other side has sent its document. */
+    webrtcConns?: Map<string, { synced?: boolean }>;
   } | null;
   on?: (event: "peers", callback: () => void) => void;
   off?: (event: "peers", callback: () => void) => void;

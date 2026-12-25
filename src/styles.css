@@ -1785,6 +1785,23 @@
   margin-top: 0.4rem;
 }
 
+/* ---- Following a scanned code into its room ---- */
+.mesh-room-move {
+  position: fixed;
+  left: 50%;
+  bottom: max(env(safe-area-inset-bottom), 1rem);
+  transform: translateX(-50%);
+  z-index: 40;
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  background: #15161a;
+  color: #fff;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
 /* ---- MeshTabs (Radix Tabs) ---- */
 .mesh-tabs {
   display: flex;

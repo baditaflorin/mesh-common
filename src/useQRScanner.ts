@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
+import { isMeshPeerId, useRoomFollow } from "./roomFollow";
 
 export type QRScanResult = {
   text: string;
@@ -10,6 +11,12 @@ type ScanOptions = {
   onScan: (result: QRScanResult) => void;
   /** Throttle duplicate scans of the same payload within N ms (default 1500). */
   cooldownMs?: number;
+  /**
+   * What an app prints in place of a peer id (`p=STAMP`) on codes that only
+   * count in the room they were made in. They take the scanner to that room,
+   * like a person's own code does.
+   */
+  roomMarkers?: readonly string[];
 };
 
 export type QRScannerHandle = {
@@ -18,12 +25,24 @@ export type QRScannerHandle = {
   error: string | null;
   start: () => Promise<void>;
   stop: () => void;
+  /**
+   * For a paste box, before it handles the text itself. When the text is a
+   * link of this app to another room, the app moves there, `onScan` gets the
+   * text once the other person's entries are in, and this returns true.
+   *
+   *   if (scanner.followRoom(text) || handle(text)) setText("");
+   */
+  followRoom: (text: string) => boolean;
 };
 
 /**
  * Hook around getUserMedia + jsQR. Decodes QR codes from the device camera at
  * ~5 fps. Pass an iOS-compatible user gesture before calling start() (a button
  * click) — iOS Safari blocks getUserMedia outside of one.
+ *
+ * Inside `MeshShell`, a person's code from another room of the same app
+ * (`<this page>#r=…&p=<peer id>`) first takes the app to that room; `onScan`
+ * gets it there, once. Any other payload goes to `onScan` as it is.
  *
  * Usage:
  *
@@ -45,10 +64,38 @@ export function useQRScanner(opts: ScanOptions): QRScannerHandle {
   const lastTextRef = useRef<{ text: string; ts: number } | null>(null);
   const onScanRef = useRef(opts.onScan);
   const cooldown = opts.cooldownMs ?? 1500;
+  const follow = useRoomFollow();
+  const followRef = useRef(follow);
+  const markersRef = useRef(opts.roomMarkers);
+  /** The other-room code the camera last acted on: it asks once, not every second. */
+  const followedRef = useRef<string | null>(null);
 
   useEffect(() => {
     onScanRef.current = opts.onScan;
-  }, [opts.onScan]);
+    followRef.current = follow;
+    markersRef.current = opts.roomMarkers;
+  }, [opts.onScan, opts.roomMarkers, follow]);
+
+  const followRoom = useCallback((text: string) => {
+    const f = followRef.current;
+    if (!f) return false;
+    if (f.isBusy()) return true;
+    const scan = parseOwnLink(text);
+    if (!scan || scan.roomId === f.roomId) return false;
+    if (!isMeshPeerId(scan.peerId) && !markersRef.current?.includes(scan.peerId)) return false;
+    f.begin({ text, roomId: scan.roomId, peerId: scan.peerId });
+    return true;
+  }, []);
+
+  const arrived = follow?.arrived ?? null;
+  useEffect(() => {
+    if (!arrived) return;
+    const scan = followRef.current?.take();
+    if (!scan) return;
+    const ts = Date.now();
+    lastTextRef.current = { text: scan.text, ts };
+    onScanRef.current({ text: scan.text, ts });
+  }, [arrived]);
 
   const stop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -68,6 +115,7 @@ export function useQRScanner(opts: ScanOptions): QRScannerHandle {
   const start = useCallback(async () => {
     if (scanning) return;
     setError(null);
+    followedRef.current = null;
     if (!("mediaDevices" in navigator) || !navigator.mediaDevices.getUserMedia) {
       setError("camera not supported in this browser");
       return;
@@ -114,7 +162,15 @@ export function useQRScanner(opts: ScanOptions): QRScannerHandle {
           const last = lastTextRef.current;
           if (!last || last.text !== code.data || now - last.ts > cooldown) {
             lastTextRef.current = { text: code.data, ts: now };
-            onScanRef.current({ text: code.data, ts: now });
+            // Asked about this code already, and the answer was to stay.
+            if (
+              code.data === followedRef.current &&
+              parseOwnLink(code.data)?.roomId !== followRef.current?.roomId
+            ) {
+              return;
+            }
+            if (followRoom(code.data)) followedRef.current = code.data;
+            else onScanRef.current({ text: code.data, ts: now });
           }
         }
       };
@@ -124,7 +180,7 @@ export function useQRScanner(opts: ScanOptions): QRScannerHandle {
       setError(msg);
       setScanning(false);
     }
-  }, [scanning, cooldown, stop]);
+  }, [scanning, cooldown, stop, followRoom]);
 
   useEffect(() => {
     return () => stop();
@@ -134,7 +190,7 @@ export function useQRScanner(opts: ScanOptions): QRScannerHandle {
     videoElRef.current = el;
   }, []);
 
-  return { videoRef, scanning, error, start, stop };
+  return { videoRef, scanning, error, start, stop, followRoom };
 }
 
 /**
@@ -221,4 +277,16 @@ export function parseScanPayload(text: string): ParsedScan | null {
   }
 
   return null;
+}
+
+/** One page has several addresses: `/app`, `/app/` and `/app/index.html`. */
+function pageOf({ origin, pathname }: { origin: string; pathname: string }): string {
+  return origin + pathname.replace(/index\.html$/, "").replace(/\/+$/, "");
+}
+
+/** The payload when it is a link to this very app that names a room, else null. */
+function parseOwnLink(text: string): ParsedScan | null {
+  const scan = /^\s*https?:/.test(text) ? parseScanPayload(text) : null;
+  if (!scan?.roomId.trim()) return null;
+  return pageOf(new URL(text.trim())) === pageOf(window.location) ? scan : null;
 }
