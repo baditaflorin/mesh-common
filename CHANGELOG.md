@@ -22,6 +22,18 @@
 
 ### Fixed
 
+- **Scanning somebody inside an app works from a private room.** Apps take only
+  the peer id from a scanned code, so with a room each, Ben scanned Ana and
+  stayed in his own room, next to an unknown person. `useQRScanner` and
+  `QRExchange` now see that the code is a link of the same app to another room:
+  the shell moves there in place (what was typed stays), waits for the other
+  person's entries, and hands the same scan to `onScan`, once. It asks first
+  when somebody else is, or was, in the room being left. Everything else goes to
+  `onScan` as before: codes of the same room, `mesh://` codes (printed eggs and
+  posters), links of other apps, and codes with a marker such as `STEP` instead
+  of a peer id. An app names the markers that do belong to one room with
+  `roomMarkers: ["STAMP"]`. A paste box that calls `parseScanPayload` itself asks
+  `scanner.followRoom(text)` first. Published apps need a rebuild.
 - **`CrdtInspector` stopped refreshing its list.** It recomputed only when the
   room object changed, which no longer happens on presence updates (#133). It now
   refreshes on every document update and once a second.

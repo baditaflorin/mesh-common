@@ -5,7 +5,10 @@ import { useQRScanner, parseScanPayload, type ParsedScan } from "./useQRScanner"
 type Props = {
   /** Real URL payload to render in the QR. Generated via `makeScanPayload`. */
   myPayload: string;
-  /** Called when a valid payload is decoded (either via scan or paste). */
+  /**
+   * Called when a valid payload is decoded (either via scan or paste). A code
+   * from another room of this app arrives once the app has moved there.
+   */
   onScan: (parsed: ParsedScan, raw: string) => void;
   /** Defaults to "your QR — show this to someone" */
   showLabel?: string;
@@ -85,6 +88,11 @@ export function QRExchange({
 
   const handlePaste = (e: React.FormEvent) => {
     e.preventDefault();
+    if (scanner.followRoom(paste.trim())) {
+      setPasteError(null);
+      setPaste("");
+      return;
+    }
     const parsed = parseScanPayload(paste.trim());
     if (!parsed) {
       setPasteError("not a recognized payload (expected URL or mesh://)");

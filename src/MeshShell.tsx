@@ -16,6 +16,7 @@ import { SelfRefBar } from "./SelfRefBar";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { InviteShareButton } from "./InviteShareButton";
 import { applyMeshRoomLink } from "./initialRoom";
+import { MeshRoomFollow } from "./roomFollow";
 import { useInviteChain } from "./useInviteChain";
 import { useMeshBeacon } from "./useMeshBeacon";
 import { useNetworkOnline, type NetworkOnlineState } from "./useNetworkOnline";
@@ -129,6 +130,7 @@ function appBarState(
  *   - invite modal with dynamic QR + share / copy-link (every app)
  *   - settings drawer with room, identity, connection, and About details
  *   - Shared invite-chain tracker (`__mesh_invites` Y.Array) when `room` is provided
+ *   - following a scanned code into its room (see `MeshRoomFollow`)
  *
  * Apps render their own UI as children and pass app-specific settings via
  * `settingsExtras`.
@@ -270,7 +272,9 @@ function MeshShellContent({
           }
         />
       ) : null}
-      <div className="mesh-app-content">{children}</div>
+      <MeshRoomFollow roomId={roomId} room={activeRoom} onRoomChange={onRoomChange}>
+        <div className="mesh-app-content">{children}</div>
+      </MeshRoomFollow>
       {!hasModernChrome ? (
         <>
           <InviteShareButton
