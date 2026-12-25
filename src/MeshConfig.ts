@@ -7,7 +7,7 @@
  * scaffold template).
  */
 
-import { HANDOFF_HASH_KEY } from "./fleetPersona";
+import { applyMeshRoomLink } from "./initialRoom";
 
 /**
  * A restrained visual direction chosen by an app, rather than another
@@ -177,52 +177,6 @@ export function meshAccentText(accent: string, fallback = "#000000"): string {
 }
 
 /**
- * Side effect at module load: if the URL hash contains `r=<roomId>&p=<peerId>&x=<extra>`
- * (the format emitted by `makeScanPayload`), persist the room ID to localStorage and
- * stash the peer+extra in sessionStorage for `useIncomingScanLink` to consume. Then
- * clear the hash so a reload doesn't re-fire the deep link.
- *
- * Runs synchronously before App.tsx's `useState(() => localStorage.getItem(...))`,
- * so the room override is in place when useYRoom mounts.
- */
-function applyDeepLink(storagePrefix: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    const raw = window.location.hash;
-    const hash = raw.startsWith("#") ? raw.slice(1) : raw;
-    if (!hash.includes("=")) return;
-    const params = new URLSearchParams(hash);
-    const r = params.get("r");
-    const p = params.get("p");
-    const x = params.get("x");
-    if (!r && !p && !x) return;
-    if (r) {
-      localStorage.setItem(`${storagePrefix}:room`, r);
-    }
-    if (p) {
-      sessionStorage.setItem(
-        `${storagePrefix}:incoming-scan`,
-        JSON.stringify({ peerId: p, extra: x, roomId: r, ts: Date.now() }),
-      );
-    }
-    // Clean the URL so reloads don't re-process and the user sees a tidy bar.
-    // A fleet-identity handoff (`fp=`) in the same link is kept: the persona
-    // hook consumes it on mount and removes it then.
-    const handoff = hash
-      .split("&")
-      .filter((part) => part.split("=", 1)[0] === HANDOFF_HASH_KEY);
-    const cleanUrl =
-      window.location.origin +
-      window.location.pathname +
-      window.location.search +
-      (handoff.length ? `#${handoff.join("&")}` : "");
-    window.history.replaceState(null, "", cleanUrl);
-  } catch {
-    /* localStorage / URL parsing failures are non-fatal */
-  }
-}
-
-/**
  * Bridge between each mesh-* app's own per-app name localStorage key and
  * the cross-app fleet persona at `mesh-fleet:v1:fleet`. Runs synchronously
  * at module load (in `createMeshConfig`), *before* App.tsx's
@@ -318,7 +272,8 @@ function bridgeFleetIdentity(storagePrefix: string): void {
 
 export function createMeshConfig(input: MeshConfigInput): MeshConfig {
   const storagePrefix = input.appName;
-  applyDeepLink(storagePrefix);
+  // Runs before App.tsx reads the saved room, so the link wins over it.
+  applyMeshRoomLink(storagePrefix);
   bridgeFleetIdentity(storagePrefix);
   return {
     appName: input.appName,

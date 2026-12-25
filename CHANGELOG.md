@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Changed
+
+- **The plain link of an app no longer puts strangers in one room.** Apps fell
+  back to a room called "default", so everyone who opened the bare address met
+  there. `initialMeshRoomId(config)` now picks the room: the one named by the
+  link (`#r=…`), else the one this browser was in last, else a new private name
+  such as `k7mq-2xrd-9wpt` (`generateMeshRoomId()`, about 59 random bits). A
+  "default" saved by an older build counts as no choice and is replaced once;
+  typing "default" or opening a link to it still works. The scaffold uses it;
+  published apps need the one-line change in `App.tsx` and a rebuild.
+- It also reads the invite link itself, so apps with a hand-written config (32
+  of them) follow `#r=` links. Before, they ignored the link, and phones met
+  only because every phone was in "default".
+- An invite opened in a tab that already shows the app now switches rooms.
+  Only the hash changes in that case, and `MeshShell` ignored it.
+
 ### Fixed
 
 - **`CrdtInspector` stopped refreshing its list.** It recomputed only when the

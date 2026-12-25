@@ -12,6 +12,7 @@ export {
   humanizeMeshAppName,
   meshAccentText,
 } from "./MeshConfig";
+export { generateMeshRoomId, initialMeshRoomId } from "./initialRoom";
 
 export type { IceServer, TurnCredential, IceStorage } from "./iceConfig";
 export {

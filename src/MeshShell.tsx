@@ -15,6 +15,7 @@ import { MeshSessionProvider } from "./meshSession";
 import { SelfRefBar } from "./SelfRefBar";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { InviteShareButton } from "./InviteShareButton";
+import { applyMeshRoomLink } from "./initialRoom";
 import { useInviteChain } from "./useInviteChain";
 import { useMeshBeacon } from "./useMeshBeacon";
 import { useNetworkOnline, type NetworkOnlineState } from "./useNetworkOnline";
@@ -178,6 +179,16 @@ function MeshShellContent({
   useEffect(() => {
     if (handoffWaiting) setSettingsOpen(true);
   }, [handoffWaiting]);
+  // An invite opened in a tab that already shows this app only changes the
+  // hash. Load the page again, so the room and whatever else the link carries
+  // are read the same way as on a first visit.
+  useEffect(() => {
+    const followLink = () => {
+      if (applyMeshRoomLink(config.storagePrefix)) window.location.reload();
+    };
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, [config.storagePrefix]);
   const chain = useInviteChain(activeRoom, config);
   useMeshBeacon({
     app: config.appName,

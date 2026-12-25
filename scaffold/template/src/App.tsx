@@ -4,6 +4,7 @@ import {
   MeshAppProvider,
   MeshThemeProvider,
   getMeshVisualProfileTokens,
+  initialMeshRoomId,
   meshAccentText,
   useNetworkOnline,
   useRoomLifecycle,
@@ -15,7 +16,7 @@ import { Feature } from "./Feature";
 const ROOM_KEY = `${config.storagePrefix}:room`;
 
 export function App() {
-  const [roomId, setRoomId] = useState(() => localStorage.getItem(ROOM_KEY) ?? "default");
+  const [roomId, setRoomId] = useState(() => initialMeshRoomId(config));
 
   useEffect(() => {
     localStorage.setItem(ROOM_KEY, roomId);
