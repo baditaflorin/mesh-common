@@ -281,8 +281,11 @@ describe("useOfflineQueue storage isolation", () => {
       calls++;
       if (calls === 1) throw new Error("transient");
     });
+    // retryMs is well above what waitFor needs to see the first call, so the loop
+    // is still asleep at the second enqueue. At 50 ms the retry sometimes ran
+    // first, which is another case: the tests below.
     const { result } = renderHook(() =>
-      useOfflineQueue<Draft>({ online: true, flush, storageKey: "k", retryMs: 50 }),
+      useOfflineQueue<Draft>({ online: true, flush, storageKey: "k", retryMs: 1_000 }),
     );
     act(() => result.current.enqueue({ id: "1", payload: { body: "a" } }));
     await waitFor(() => expect(flush).toHaveBeenCalledTimes(1));
@@ -290,5 +293,30 @@ describe("useOfflineQueue storage isolation", () => {
     act(() => result.current.enqueue({ id: "2", payload: { body: "b" } }));
     await waitFor(() => expect(result.current.size).toBe(0), { timeout: 5_000 });
     expect(flush.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(["1", "1", "2"]);
+  });
+
+  it.each([
+    ["another id", "2"],
+    ["the same id again", "1"],
+  ])("sends %s enqueued after the last send, before React rendered", async (_, next) => {
+    let release!: () => void;
+    const sent: string[] = [];
+    const flush = vi.fn().mockImplementation(async (item: { payload: Draft }) => {
+      if (item.payload.body === "first") await new Promise<void>((r) => (release = r));
+      sent.push(item.payload.body);
+    });
+    const { result } = renderHook(() => useOfflineQueue<Draft>({ online: true, flush }));
+    act(() => result.current.enqueue({ id: "1", payload: { body: "first" } }));
+    await waitFor(() => expect(flush).toHaveBeenCalledTimes(1));
+    // Inside one act() React renders only at the end, so the queue goes from one
+    // item to none to one item without a render in between.
+    await act(async () => {
+      release();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(sent).toEqual(["first"]);
+      result.current.enqueue({ id: next, payload: { body: "second" } });
+    });
+    await waitFor(() => expect(result.current.size).toBe(0));
+    expect(sent).toEqual(["first", "second"]);
   });
 });
