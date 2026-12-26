@@ -4,12 +4,19 @@
 
 ### Added
 
+- Two tests keep apps small: no module may do anything just by being imported,
+  and an app that only uses `useYRoom` must get only the room code.
 - `scripts/probe-live.cjs` checks published apps: three tabs on an invite link,
   and a new visitor on the plain link. It reports blank tabs, page errors, error
   boundaries, loops, an ignored invite link and a shared "default" room.
 
 ### Changed
 
+- **Apps get about 95 KB smaller (compressed) on their next build**, a third of
+  their first load. `package.json` now declares `sideEffects`, so a bundler
+  leaves out the modules an app does not use, with the packages only they need.
+  If you add code that must run on import, the tree-shaking test will fail: move
+  it into a function the app calls.
 - **The front page says "more than 200 apps"** instead of 134, and shows the
   current version. The demo list gains recordings for codenames, most-likely,
   picker and reaction, so it now holds 205 apps.
