@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `scripts/probe-live.cjs` checks published apps: three tabs on an invite link,
+  and a new visitor on the plain link. It reports blank tabs, page errors, error
+  boundaries, loops, an ignored invite link and a shared "default" room.
+
 ### Changed
 
 - **The front page says "more than 200 apps"** instead of 134, and shows the
