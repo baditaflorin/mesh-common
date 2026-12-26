@@ -140,6 +140,11 @@ export function useOfflineQueue<T>(opts: OfflineQueueOptions<T>): OfflineQueueAp
   const validateRef = useRef(validate);
   validateRef.current = validate;
   const [items, setItems] = useState<QueueItem<T>[]>(() => loadFromStorage<T>(storageKey, validate));
+  // Counts the times the queue went from empty to not empty. A drain loop ends
+  // when it finds the queue empty, so this has to start the next one:
+  // `items.length` alone misses it when the last send and the next enqueue both
+  // happen before React renders.
+  const [refills, setRefills] = useState(0);
   const itemsRef = useRef(items);
   const inFlight = useRef<Set<string>>(new Set());
   // The previous drain loop. A new loop waits for it, so two loops never
@@ -163,6 +168,7 @@ export function useOfflineQueue<T>(opts: OfflineQueueOptions<T>): OfflineQueueAp
   const commit = useCallback(
     (next: QueueItem<T>[]) => {
       const trimmed = next.length > maxItems ? next.slice(next.length - maxItems) : next;
+      if (itemsRef.current.length === 0 && trimmed.length > 0) setRefills((n) => n + 1);
       itemsRef.current = trimmed;
       setItems(trimmed);
       saveToStorage(storageKey, trimmed);
@@ -255,7 +261,7 @@ export function useOfflineQueue<T>(opts: OfflineQueueOptions<T>): OfflineQueueAp
       if (retryHandle) clearTimeout(retryHandle);
       (wake as (() => void) | null)?.();
     };
-  }, [online, items.length, commit, retryMs, maxAgeMs, storageKey]);
+  }, [online, items.length, refills, commit, retryMs, maxAgeMs, storageKey]);
 
   return { size: items.length, pending: items, enqueue, ack, clear };
 }

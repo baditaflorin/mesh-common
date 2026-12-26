@@ -31,6 +31,11 @@
 
 ### Fixed
 
+- **`useOfflineQueue` no longer leaves an item waiting forever.** An item added
+  right after the last one was sent, before React had rendered the empty queue,
+  stayed in the queue while online until something else changed it: the drain
+  loop had ended, and the queue length looked the same as before, so no new one
+  started. This also made the back-off test fail at random.
 - **Scanning somebody inside an app works from a private room.** Apps take only
   the peer id from a scanned code, so with a room each, Ben scanned Ana and
   stayed in his own room, next to an unknown person. `useQRScanner` and
