@@ -3,6 +3,9 @@
   "version": "0.13.0",
   "description": "Shared scaffolding + runtime for baditaflorin/mesh-* rootless P2P apps. WebRTC mesh via Yjs, settings drawer, self-referential footer, clock sync, commit-reveal.",
   "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
   "private": false,
   "license": "MIT",
   "main": "./src/index.ts",
@@ -43,6 +46,7 @@
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "typescript": "^5.9.0",
+    "vite": "^8.3.1",
     "vitest": "4.1.12",
     "y-webrtc": "^10.3.0",
     "yjs": "^13.6.27"
