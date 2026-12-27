@@ -308,16 +308,14 @@ describe("useFairRng", () => {
     const peerIds = ["alice", "bob"];
     const a = renderHook(() => useFairRng(roomA, "round2", { peerIds }));
     const b = renderHook(() => useFairRng(roomB, "round2", { peerIds }));
-    await act(async () => {
-      await settle();
-    });
-    a.rerender();
-    b.rerender();
-    await act(async () => {
-      await settle();
-    });
-    a.rerender();
-    b.rerender();
+    // Wait for both peers, not for a fixed time: each round is several async
+    // hashes and one peer can finish a step before the other.
+    const bothReady = () =>
+      waitFor(() => {
+        expect(a.result.current.ready).toBe(true);
+        expect(b.result.current.ready).toBe(true);
+      });
+    await bothReady();
     const firstSeed = a.result.current.seed;
     expect(firstSeed).toBeGreaterThanOrEqual(0);
 
@@ -331,18 +329,7 @@ describe("useFairRng", () => {
     expect(a.result.current.ready).toBe(false);
     expect(b.result.current.ready).toBe(false);
 
-    await act(async () => {
-      await settle();
-    });
-    a.rerender();
-    b.rerender();
-    await act(async () => {
-      await settle();
-    });
-    a.rerender();
-    b.rerender();
-
-    expect(a.result.current.ready).toBe(true);
+    await bothReady();
     expect(a.result.current.seed).toBe(b.result.current.seed);
     unlink();
   });
