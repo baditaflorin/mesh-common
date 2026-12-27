@@ -12,6 +12,12 @@
 
 ### Changed
 
+- **New apps from the scaffold work again, with a clean `npm audit`.** A new
+  app failed its first build (no `@types/node`). The template now has it, moves
+  to vite 7.3.8, vitest 5 and jsdom 29, pins Playwright to the 1.60.0 that this
+  repo uses, and type-checks `mesh-common` against the app's own React types.
+  Vitest 4 is not used: npm 10 cannot install it next to `../mesh-common`
+  (`Cannot read properties of null (reading 'edgesOut')`).
 - **Apps get about 95 KB smaller (compressed) on their next build**, a third of
   their first load. `package.json` now declares `sideEffects`, so a bundler
   leaves out the modules an app does not use, with the packages only they need.

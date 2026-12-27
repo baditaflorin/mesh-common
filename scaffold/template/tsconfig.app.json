@@ -18,7 +18,18 @@
     "jsx": "react-jsx",
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "types": ["vite/client", "node", "vitest/globals"]
+    "types": ["vite/client", "node", "vitest/globals"],
+
+    // ../mesh-common is type-checked from its own folder, where it finds its own
+    // copy of React's types. Point both at the app's copy, as `resolve.dedupe`
+    // does for the code, or the two versions clash.
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "csstype": ["./node_modules/csstype"]
+    }
   },
   "include": ["src", "tests", "../mesh-common/src", "../mesh-common/testing"]
 }
