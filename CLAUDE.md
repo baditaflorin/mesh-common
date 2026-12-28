@@ -1089,6 +1089,23 @@ Operational topology, env-var names and rotation procedures are in **private**
 protected host files, never in OPS.md — never commit SSH targets, IPs, or
 tokens to service repos.
 
+## Designing a page a person looks at — keep it calm
+
+Before you build, change or review any page, read
+[`docs/calm-design.md`](https://github.com/baditaflorin/services-registry/blob/main/docs/calm-design.md)
+in `services-registry`, and use the `apple-design` skill when it is installed.
+In short:
+
+- Say the state first, in one sentence: does the person have to do something?
+- Show one thing to do at a time; everything that can wait is behind one closed
+  line ("Show the rest").
+- Never mix what needs an answer with what is only to read. Each kind keeps one
+  mark (icon, colour and words) on every screen.
+- Filters are closed and live inside the list they filter.
+- An empty state says so and shows nothing else.
+- Look at the page with real amounts of data, empty, light, dark and narrow
+  before you call it done.
+
 ## Session continuity — handing off to a fresh agent
 
 When a session gets long enough that context feels tight, hand off to a
